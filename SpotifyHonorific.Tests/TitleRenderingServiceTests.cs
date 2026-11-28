@@ -172,7 +172,10 @@ public class TitleRenderingServiceProgressMsTests
         Id = "track1",
         Name = name,
         Artists = [new SimpleArtist { Name = artist }],
+        DurationMs = 213_000,
     };
+
+    private static ActivityConfig ProgressMsTemplate() => new() { TitleTemplate = "{{ Activity.ProgressMs }}" };
 
     [Fact]
     public void RenderTitle_ProgressMs_IsTimeSinceTrackStarted()
@@ -184,5 +187,37 @@ public class TitleRenderingServiceProgressMsTests
         var title = _service.RenderTitle(config, track, context);
 
         title.Should().Be("83");
+    }
+
+    [Fact]
+    public void RenderTitle_ProgressMsPastEndOfTrack_IsDurationMs()
+    {
+        var track = MakeTrack("Artist", "Song");
+        var context = new UpdaterContext { TrackStartedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(300) };
+
+        var title = _service.RenderTitle(ProgressMsTemplate(), track, context);
+
+        title.Should().Be("213000");
+    }
+
+    [Fact]
+    public void RenderTitle_ProgressMsBeforeStartOfTrack_IsZero()
+    {
+        var track = MakeTrack("Artist", "Song");
+        var context = new UpdaterContext { TrackStartedAt = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(300) };
+
+        var title = _service.RenderTitle(ProgressMsTemplate(), track, context);
+
+        title.Should().Be("0");
+    }
+
+    [Fact]
+    public void CreateActivity_MockTrackWithoutStartTime_HasZeroProgressMs()
+    {
+        var track = new { DurationMs = 213_000 };
+
+        var activity = TitleRenderingService.CreateActivity(track, new UpdaterContext());
+
+        activity["ProgressMs"].Should().Be(0);
     }
 }

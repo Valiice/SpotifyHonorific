@@ -597,9 +597,8 @@ public class ConfigWindow : Window
 
         var isMock = playbackState.CurrentTrack == null;
         var track = isMock ? (object)CreateMockSpotifyTrack() : playbackState.CurrentTrack!;
-        var mockContext = new UpdaterContext { SecsElapsed = 0 };
-        var activity = new Scriban.Runtime.ScriptObject { ["ProgressMs"] = 0 };
-        Scriban.Runtime.ScriptObjectExtensions.Import(activity, track, renamer: member => member.Name);
+        var mockContext = new UpdaterContext { SecsElapsed = 0, TrackStartedAt = isMock ? null : playbackState.TrackStartedAt };
+        var activity = TitleRenderingService.CreateActivity(track, mockContext);
 
         try
         {
