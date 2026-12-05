@@ -37,7 +37,7 @@ public class TitleRenderingService
             return null;
         }
 
-        var title = template.Render(new { Activity = track, Context = context }, member => member.Name);
+        var title = template.Render(new { Activity = CreateActivity(track, context), Context = context }, member => member.Name);
 
         if (title.Length > MAX_TITLE_LENGTH)
         {
@@ -46,6 +46,17 @@ public class TitleRenderingService
         }
 
         return title;
+    }
+
+    // The track's own members plus ProgressMs, kept within the track's length
+    // (it would otherwise run past the end while polls are failing).
+    internal static Scriban.Runtime.ScriptObject CreateActivity(object track, UpdaterContext context)
+    {
+        var activity = new Scriban.Runtime.ScriptObject();
+        Scriban.Runtime.ScriptObjectExtensions.Import(activity, track, renamer: member => member.Name);
+        var progressMs = (System.DateTimeOffset.UtcNow - context.TrackStartedAt)?.TotalMilliseconds ?? 0;
+        activity["ProgressMs"] = (int)System.Math.Clamp(progressMs, 0, (int)activity["DurationMs"]!);
+        return activity;
     }
 
     // Honorific rejects titles over the limit outright. Dropping the render
