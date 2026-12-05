@@ -3,6 +3,7 @@ using NSubstitute;
 using Dalamud.Plugin;
 using SpotifyHonorific;
 using SpotifyHonorific.Activities;
+using SpotifyHonorific.Utils;
 using System.Numerics;
 
 namespace SpotifyHonorific.Tests;
@@ -29,14 +30,14 @@ public class IntegrationTests
         var config = new Config
         {
             Enabled = true,
-            ActiveConfigName = "Test Spotify",
+            ActiveConfigId = activityConfig.Id,
             ActivityConfigs = [activityConfig]
         };
         config.Initialize(mockInterface);
 
         // Act & Assert
         config.Enabled.Should().BeTrue();
-        config.ActiveConfigName.Should().Be("Test Spotify");
+        config.ActiveConfigId.Should().Be(activityConfig.Id);
         config.ActivityConfigs.Should().HaveCount(1);
         config.ActivityConfigs[0].Name.Should().Be("Test Spotify");
     }
@@ -56,12 +57,12 @@ public class IntegrationTests
         var config = new Config
         {
             ActivityConfigs = configs,
-            ActiveConfigName = "Config 2"
+            ActiveConfigId = configs[1].Id
         };
         config.Initialize(mockInterface);
 
         // Act
-        var activeConfig = config.ActivityConfigs.FirstOrDefault(c => c.Name == config.ActiveConfigName);
+        var activeConfig = ValidationHelper.FindActiveConfig(config.ActivityConfigs, config.ActiveConfigId);
 
         // Assert
         activeConfig.Should().NotBeNull();
@@ -98,7 +99,7 @@ public class IntegrationTests
             {
                 config.WithLock(() =>
                 {
-                    config.ActiveConfigName = $"Config {index}";
+                    config.ActiveConfigId = $"Config {index}";
                 });
             }));
         }
@@ -107,7 +108,7 @@ public class IntegrationTests
 
         // Assert
         config.ActivityConfigs.Should().HaveCountGreaterThan(1);
-        config.ActiveConfigName.Should().NotBeEmpty();
+        config.ActiveConfigId.Should().NotBeEmpty();
     }
 
     [Fact]
@@ -120,15 +121,15 @@ public class IntegrationTests
 
         // Act
         config.ActivityConfigs.AddRange(ActivityConfig.GetDefaults());
-        if (string.IsNullOrEmpty(config.ActiveConfigName) && config.ActivityConfigs.Count > 0)
+        if (string.IsNullOrEmpty(config.ActiveConfigId) && config.ActivityConfigs.Count > 0)
         {
-            config.ActiveConfigName = config.ActivityConfigs[0].Name;
+            config.ActiveConfigId = config.ActivityConfigs[0].Id;
         }
 
         // Assert
         config.ActivityConfigs.Should().NotBeEmpty();
-        config.ActiveConfigName.Should().NotBeEmpty();
-        config.ActiveConfigName.Should().Be(config.ActivityConfigs[0].Name);
+        config.ActiveConfigId.Should().NotBeEmpty();
+        config.ActiveConfigId.Should().Be(config.ActivityConfigs[0].Id);
     }
 
     [Fact]
@@ -241,7 +242,7 @@ public class EdgeCaseTests
 
         // Assert
         config.ActivityConfigs.Should().BeEmpty();
-        config.ActiveConfigName.Should().BeEmpty();
+        config.ActiveConfigId.Should().BeEmpty();
     }
 
     [Fact]

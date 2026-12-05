@@ -1,4 +1,5 @@
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using SpotifyHonorific.Gradient;
 using System;
 using System.Collections.Generic;
@@ -39,6 +40,8 @@ public class ActivityConfig
         }
     ];
 
+    // Names can repeat and change, so the active config is tracked by this instead. A string, because Config is read off-thread and a Guid write is not atomic.
+    public string Id { get; set; } = NewId();
     public string Name { get; set; } = string.Empty;
     public string TypeName { get; set; } = string.Empty;
     public string FilterTemplate { get; set; } = string.Empty;
@@ -77,15 +80,21 @@ public class ActivityConfig
         var result = new List<ActivityConfig>(DEFAULTS.Count);
         foreach (var config in DEFAULTS)
         {
-            result.Add(config.Clone());
+            var copy = config.Clone();
+            copy.Id = NewId();
+            result.Add(copy);
         }
         return result;
     }
 
     public string ExportToJson()
     {
-        return JsonConvert.SerializeObject(this, Formatting.Indented);
+        var json = JObject.FromObject(this);
+        json.Remove(nameof(Id));
+        return json.ToString(Formatting.Indented);
     }
+
+    private static string NewId() => Guid.NewGuid().ToString("N");
 
     public static bool TryImportFromJson(string json, out ActivityConfig? config, out string? error)
     {

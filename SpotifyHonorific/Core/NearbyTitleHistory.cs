@@ -13,13 +13,14 @@ public sealed class NearbyTitleHistory
 
     public IReadOnlyList<NearbyPlayerEntry> Entries => _entries;
 
-    public void Upsert(string characterName, string rawTitle, DateTime seenAt)
+    public bool Upsert(string characterName, string rawTitle, DateTime seenAt)
     {
         if (_byName.TryGetValue(characterName, out var existing))
         {
+            var changed = existing.RawTitle != rawTitle;
             existing.RawTitle = rawTitle;
             existing.LastSeen = seenAt;
-            return;
+            return changed;
         }
 
         if (_entries.Count >= MaxEntries)
@@ -35,6 +36,7 @@ public sealed class NearbyTitleHistory
         };
         _entries.Add(entry);
         _byName.Add(characterName, entry);
+        return true;
     }
 
     private void EvictOldest()

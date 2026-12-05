@@ -28,11 +28,11 @@ public static class ConfigValidator
             errors.Add("Spotify Client ID is required. Please set up your Spotify app credentials.");
         }
 
-        if (config.Enabled && !string.IsNullOrWhiteSpace(config.ActiveConfigName))
+        if (config.Enabled && !string.IsNullOrWhiteSpace(config.ActiveConfigId))
         {
-            if (!ValidationHelper.ConfigExists(config.ActivityConfigs, config.ActiveConfigName) && config.ActivityConfigs.Count > 0)
+            if (!ValidationHelper.ConfigExists(config.ActivityConfigs, config.ActiveConfigId) && config.ActivityConfigs.Count > 0)
             {
-                errors.Add($"Active config '{config.ActiveConfigName}' not found. Please select a valid config.");
+                errors.Add("Active config not found. Please select a valid config.");
             }
         }
 

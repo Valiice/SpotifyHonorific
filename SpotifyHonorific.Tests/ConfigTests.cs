@@ -90,7 +90,7 @@ public class ConfigTests
         config.SpotifyRefreshToken.Should().BeEmpty();
         config.LastSpotifyAuthTime.Should().Be(DateTime.MinValue);
         config.EnableDebugLogging.Should().BeFalse();
-        config.ActiveConfigName.Should().BeEmpty();
+        config.ActiveConfigId.Should().BeEmpty();
         config.ActivityConfigs.Should().BeEmpty();
     }
 

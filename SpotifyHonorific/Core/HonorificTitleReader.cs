@@ -44,6 +44,7 @@ public sealed class HonorificTitleReader : IHonorificTitleReader
         catch (Exception e)
         {
             _ipcRetryAt = DateTime.Now.AddSeconds(IPC_FAILURE_BACKOFF_SECONDS);
+            Diagnostics.Event($"honorific ipc failed for object {objectIndex}, backing off {IPC_FAILURE_BACKOFF_SECONDS}s: {e.Message}");
             _pluginLog.Debug($"Honorific.GetCharacterTitle IPC unavailable or failed, backing off for {IPC_FAILURE_BACKOFF_SECONDS}s: {e.Message}");
             return false;
         }
