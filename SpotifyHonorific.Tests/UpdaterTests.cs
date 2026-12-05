@@ -373,7 +373,6 @@ public class RenderThrottleTests
     public void RenderIntervals_MatchSpec()
     {
         Updater.TEXT_RENDER_INTERVAL_SECONDS.Should().Be(0.5);
-        Updater.RAINBOW_RENDER_INTERVAL_SECONDS.Should().Be(0.1);
     }
 
     [Theory]

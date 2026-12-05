@@ -29,7 +29,6 @@ public class Updater : IDisposable
     private const double AFK_MUSIC_GRACE_SECONDS = 10.0;
     internal const double AFK_IDLE_POLL_SECONDS = 30.0;
     internal const double TEXT_RENDER_INTERVAL_SECONDS = 0.5;
-    internal const double RAINBOW_RENDER_INTERVAL_SECONDS = 0.1;
     internal const double POLL_FAILURE_GRACE_SECONDS = 60.0;
 
     private readonly IChatGui _chatGui;
@@ -63,7 +62,6 @@ public class Updater : IDisposable
     private double _authNotificationTimer;
     private double _musicOffSeconds;
     private double _renderTimer;
-    private double _renderInterval = TEXT_RENDER_INTERVAL_SECONDS;
     private bool _isTitleTimeDependent;
     private int _lastSeenConfigRevision;
     private DateTime? _pollFailureStreakStart;
@@ -287,7 +285,7 @@ public class Updater : IDisposable
     private void OnTerritoryChanged(uint territoryId)
     {
         _titleState.ForceResend();
-        _renderTimer = _renderInterval; // pre-charge so the re-send lands on the next frame
+        _renderTimer = TEXT_RENDER_INTERVAL_SECONDS; // pre-charge so the re-send lands on the next frame
     }
 
     // Config edits mutate the live ActivityConfig instances, and a render-once
@@ -353,7 +351,7 @@ public class Updater : IDisposable
         if (ShouldResendOnAfkExit(wasAfk, IsPlayerAfk))
         {
             _titleState.ForceResend();
-            _renderTimer = _renderInterval;
+            _renderTimer = TEXT_RENDER_INTERVAL_SECONDS;
         }
 
         _hasLoggedAfk = false;
@@ -404,7 +402,7 @@ public class Updater : IDisposable
         _updaterContext.SecsElapsed += deltaSeconds;
 
         var (shouldRender, newTimer) = CheckRenderDue(
-            _renderTimer, deltaSeconds, _renderInterval,
+            _renderTimer, deltaSeconds, TEXT_RENDER_INTERVAL_SECONDS,
             _isTitleTimeDependent, _titleState.LastSentJson != null);
         _renderTimer = newTimer;
         if (!shouldRender) return;
@@ -577,10 +575,7 @@ public class Updater : IDisposable
 
         _updaterContext.SecsElapsed = 0;
         _isTitleTimeDependent = TemplateHelper.IsTimeDependent(activityConfig);
-        _renderInterval = activityConfig.RainbowMode
-            ? RAINBOW_RENDER_INTERVAL_SECONDS
-            : TEXT_RENDER_INTERVAL_SECONDS;
-        _renderTimer = _renderInterval; // pre-charge: first render lands on the next frame
+        _renderTimer = TEXT_RENDER_INTERVAL_SECONDS; // pre-charge: first render lands on the next frame
         _titleState.UpdateAction = CreateTitleUpdateAction(activityConfig, track);
     }
 
@@ -603,7 +598,7 @@ public class Updater : IDisposable
         var title = _renderingService.RenderTitle(activityConfig, track, _updaterContext);
         if (title == null) return;
 
-        var serializedData = _renderingService.SerializeTitleData(title, activityConfig, _updaterContext, _config.IsHonorificSupporter);
+        var serializedData = _renderingService.SerializeTitleData(title, activityConfig, _config.IsHonorificSupporter);
         if (!_titleState.ShouldSend(serializedData)) return;
 
         if (_config.EnableDebugLogging)

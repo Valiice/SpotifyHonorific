@@ -23,7 +23,6 @@ public class IntegrationTests
             TypeName = "Spotify",
             TitleTemplate = "♪ {{ Activity.Name }} ♪",
             IsPrefix = false,
-            RainbowMode = false,
             Color = new Vector3(1.0f, 0.5f, 0.0f)
         };
 

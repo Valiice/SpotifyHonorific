@@ -19,7 +19,6 @@ public class ActivityConfigTests
         config.FilterTemplate.Should().BeEmpty();
         config.TitleTemplate.Should().BeEmpty();
         config.IsPrefix.Should().BeFalse();
-        config.RainbowMode.Should().BeFalse();
         config.Color.Should().BeNull();
         config.Glow.Should().BeNull();
     }
@@ -35,7 +34,6 @@ public class ActivityConfigTests
             FilterTemplate = "{{ true }}",
             TitleTemplate = "♪ {{ Activity.Name }} ♪",
             IsPrefix = true,
-            RainbowMode = false,
             Color = new Vector3(1.0f, 0.5f, 0.0f),
             Glow = new Vector3(0.0f, 1.0f, 0.0f)
         };
@@ -50,7 +48,6 @@ public class ActivityConfigTests
         clone.FilterTemplate.Should().Be(original.FilterTemplate);
         clone.TitleTemplate.Should().Be(original.TitleTemplate);
         clone.IsPrefix.Should().Be(original.IsPrefix);
-        clone.RainbowMode.Should().Be(original.RainbowMode);
         clone.Color.Should().Be(original.Color);
         clone.Glow.Should().Be(original.Glow);
     }
@@ -152,16 +149,22 @@ public class ActivityConfigTests
     }
 
     [Fact]
-    public void ActivityConfig_RainbowMode_ShouldToggle()
+    public void TryImportFromJson_LegacyRainbowMode_BecomesPrideRainbowGradient()
     {
-        // Arrange
-        var config = new ActivityConfig { RainbowMode = false };
+        ActivityConfig.TryImportFromJson("""{"RainbowMode":true,"GradientColourSet":null}""", out var config, out _);
 
-        // Act
-        config.RainbowMode = true;
+        config!.GradientColourSet.Should().Be(GradientPresets.PRIDE_RAINBOW);
+        config.GradientAnimationStyle.Should().Be(GradientAnimationStyle.Wave);
+        config.ExportToJson().Should().NotContain("RainbowMode");
+    }
 
-        // Assert
-        config.RainbowMode.Should().BeTrue();
+    [Fact]
+    public void TryImportFromJson_LegacyRainbowMode_KeepsAnExistingGradient()
+    {
+        ActivityConfig.TryImportFromJson("""{"RainbowMode":true,"GradientColourSet":3,"GradientAnimationStyle":0}""", out var config, out _);
+
+        config!.GradientColourSet.Should().Be(3);
+        config.GradientAnimationStyle.Should().Be(GradientAnimationStyle.Pulse);
     }
 
     [Fact]

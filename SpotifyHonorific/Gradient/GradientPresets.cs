@@ -2,6 +2,8 @@ namespace SpotifyHonorific.Gradient;
 
 public static class GradientPresets
 {
+    public const int PRIDE_RAINBOW = 0;
+
     private static readonly string[] Names =
     [
         "Pride Rainbow",

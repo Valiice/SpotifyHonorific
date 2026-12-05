@@ -3,6 +3,7 @@ using SpotifyHonorific.Gradient;
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.Serialization;
 
 namespace SpotifyHonorific.Activities;
 
@@ -43,12 +44,28 @@ public class ActivityConfig
     public string FilterTemplate { get; set; } = string.Empty;
     public string TitleTemplate { get; set; } = string.Empty;
     public bool IsPrefix { get; set; }
-    public bool RainbowMode { get; set; }
     public Vector3? Color { get; set; }
     public Vector3? Glow { get; set; }
     public int? GradientColourSet { get; set; }
     public GradientAnimationStyle? GradientAnimationStyle { get; set; }
     public Vector3? Color3 { get; set; }
+
+    // Rainbow Mode used to recolor the title ten times a second, and sync services relayed every step.
+    // Configs and shared JSON that still carry the flag get Honorific's own rainbow gradient instead.
+    [JsonProperty("RainbowMode")]
+    private bool LegacyRainbowMode { get; set; }
+
+    public bool ShouldSerializeLegacyRainbowMode() => false;
+
+    [OnDeserialized]
+    private void MigrateLegacyRainbowMode(StreamingContext context)
+    {
+        if (!LegacyRainbowMode) return;
+
+        LegacyRainbowMode = false;
+        GradientColourSet ??= GradientPresets.PRIDE_RAINBOW;
+        GradientAnimationStyle ??= Gradient.GradientAnimationStyle.Wave;
+    }
 
     public ActivityConfig Clone()
     {
