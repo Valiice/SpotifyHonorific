@@ -2,17 +2,14 @@ using Dalamud.Plugin.Services;
 using Newtonsoft.Json;
 using SpotifyAPI.Web;
 using SpotifyHonorific.Activities;
-using SpotifyHonorific.Gradient;
 using SpotifyHonorific.Updaters;
 using System.Collections.Generic;
-using System.Numerics;
 
 namespace SpotifyHonorific.Core;
 
 public class TitleRenderingService
 {
     private const ushort MAX_TITLE_LENGTH = 32;
-    private const float RAINBOW_HUE_SPEED = 0.5f;
 
     private readonly TemplateCache _templateCache;
     private readonly IPluginLog _pluginLog;
@@ -76,21 +73,13 @@ public class TitleRenderingService
         _chatGui.Print(message, "SpotifyHonorific");
     }
 
-    public string SerializeTitleData(string title, ActivityConfig activityConfig, UpdaterContext context, bool isHonorificSupporter)
+    public string SerializeTitleData(string title, ActivityConfig activityConfig, bool isHonorificSupporter)
     {
-        var colorToUse = activityConfig.Color;
-
-        if (activityConfig.RainbowMode)
-        {
-            var hue = (float)(context.SecsElapsed * RAINBOW_HUE_SPEED) % 1.0f;
-            colorToUse = HsvToRgb(hue, 1.0f, 1.0f);
-        }
-
         var data = new Dictionary<string, object?>(6)
         {
             { "Title", title },
             { "IsPrefix", activityConfig.IsPrefix },
-            { "Color", colorToUse },
+            { "Color", activityConfig.Color },
         };
 
         var hasGradient = isHonorificSupporter && activityConfig.GradientColourSet != null;
@@ -110,25 +99,5 @@ public class TitleRenderingService
         }
 
         return JsonConvert.SerializeObject(data, Formatting.None);
-    }
-
-    public static Vector3 HsvToRgb(float h, float s, float v)
-    {
-        var i = (int)(h * 6);
-        var f = (h * 6) - i;
-
-        var p = v * (1 - s);
-        var q = v * (1 - (f * s));
-        var t = v * (1 - ((1 - f) * s));
-
-        return (i % 6) switch
-        {
-            0 => new(v, t, p),
-            1 => new(q, v, p),
-            2 => new(p, v, t),
-            3 => new(p, q, v),
-            4 => new(t, p, v),
-            _ => new(v, p, q)
-        };
     }
 }

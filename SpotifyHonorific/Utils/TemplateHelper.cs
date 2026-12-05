@@ -13,11 +13,10 @@ public static class TemplateHelper
         => string.Join("; ", template.Messages.Select(m => m.Message));
 
     /// <summary>
-    /// True if the rendered title can change over time: rainbow mode animates the
-    /// color, and "Context" and "ProgressMs" are the time-varying render variables (exact member
-    /// name; Scriban's renamer exposes property names verbatim). False positives
+    /// True if the rendered title can change over time: "Context" and "ProgressMs"
+    /// are the time-varying render variables (exact member name; Scriban's renamer exposes property names verbatim). False positives
     /// only cause unnecessary re-renders, which is the safe direction.
     /// </summary>
     public static bool IsTimeDependent(ActivityConfig config)
-        => config.RainbowMode || config.TitleTemplate.Contains("Context") || config.TitleTemplate.Contains("ProgressMs");
+        => config.TitleTemplate.Contains("Context") || config.TitleTemplate.Contains("ProgressMs");
 }

@@ -65,7 +65,7 @@ To connect the plugin to your Spotify account, you need to create a simple "App"
 You can customize how your title looks using [Scriban](https://github.com/scriban/scriban) templates.
 
 ### Basic Options
-* **Rainbow Mode:** Cycles the color of the title through the RGB spectrum.
+* **Gradient Glow:** Animated glow presets such as Pride Rainbow, drawn by Honorific itself. Needs the Honorific supporter option in the Account tab.
 * **Glow:** Adds a glow color behind the title.
 * **Prefix:** If checked, the text appears before your name. If unchecked, it acts as a standard title (after your name).
 

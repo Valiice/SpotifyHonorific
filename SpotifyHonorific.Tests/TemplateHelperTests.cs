@@ -11,8 +11,7 @@ public class TemplateHelperIsTimeDependentTests
     {
         var config = new ActivityConfig
         {
-            TitleTemplate = "♪{{ Activity.Name | string.truncate 28 }}♪",
-            RainbowMode = false
+            TitleTemplate = "♪{{ Activity.Name | string.truncate 28 }}♪"
         };
         TemplateHelper.IsTimeDependent(config).Should().BeFalse();
     }
@@ -22,27 +21,15 @@ public class TemplateHelperIsTimeDependentTests
     {
         var config = new ActivityConfig
         {
-            TitleTemplate = "{{ if (Context.SecsElapsed % 30) < 10 }}A{{ else }}B{{ end }}",
-            RainbowMode = false
+            TitleTemplate = "{{ if (Context.SecsElapsed % 30) < 10 }}A{{ else }}B{{ end }}"
         };
         TemplateHelper.IsTimeDependent(config).Should().BeTrue();
     }
 
     [Fact]
-    public void IsTimeDependent_RainbowModeWithStaticTemplate_ReturnsTrue()
+    public void IsTimeDependent_EmptyTemplate_ReturnsFalse()
     {
-        var config = new ActivityConfig
-        {
-            TitleTemplate = "♪{{ Activity.Name }}♪",
-            RainbowMode = true
-        };
-        TemplateHelper.IsTimeDependent(config).Should().BeTrue();
-    }
-
-    [Fact]
-    public void IsTimeDependent_EmptyTemplateNoRainbow_ReturnsFalse()
-    {
-        var config = new ActivityConfig { TitleTemplate = string.Empty, RainbowMode = false };
+        var config = new ActivityConfig { TitleTemplate = string.Empty };
         TemplateHelper.IsTimeDependent(config).Should().BeFalse();
     }
 
@@ -51,8 +38,7 @@ public class TemplateHelperIsTimeDependentTests
     {
         var config = new ActivityConfig
         {
-            TitleTemplate = "{{ Activity.ProgressMs // 1000 }}",
-            RainbowMode = false
+            TitleTemplate = "{{ Activity.ProgressMs // 1000 }}"
         };
         TemplateHelper.IsTimeDependent(config).Should().BeTrue();
     }
@@ -64,8 +50,7 @@ public class TemplateHelperIsTimeDependentTests
         // so only the exact spelling "Context" is a time-varying reference.
         var config = new ActivityConfig
         {
-            TitleTemplate = "{{ Activity.Name }} in context",
-            RainbowMode = false
+            TitleTemplate = "{{ Activity.Name }} in context"
         };
         TemplateHelper.IsTimeDependent(config).Should().BeFalse();
     }

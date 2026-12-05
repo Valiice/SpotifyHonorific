@@ -515,7 +515,6 @@ public class ConfigWindow : Window
                 activityConfig.FilterTemplate = importedConfig.FilterTemplate;
                 activityConfig.TitleTemplate = importedConfig.TitleTemplate;
                 activityConfig.IsPrefix = importedConfig.IsPrefix;
-                activityConfig.RainbowMode = importedConfig.RainbowMode;
                 activityConfig.Color = importedConfig.Color;
                 activityConfig.Glow = importedConfig.Glow;
                 activityConfig.GradientColourSet = importedConfig.GradientColourSet;
@@ -615,12 +614,6 @@ public class ConfigWindow : Window
                 ImGui.SameLine();
 
                 var colorToUse = activityConfig.Color ?? new Vector3(1, 1, 1);
-                if (activityConfig.RainbowMode)
-                {
-                    ImGui.TextColored(new Vector4(1, 0.5f, 0, 1), "🌈 ");
-                    ImGui.SameLine();
-                }
-
                 ImGui.TextColored(new Vector4(colorToUse.X, colorToUse.Y, colorToUse.Z, 1), renderedTitle);
 
                 var length = renderedTitle.Length;
@@ -747,26 +740,17 @@ public class ConfigWindow : Window
             Config.Save();
         }
 
-        ImGui.SameLine();
-        var rainbowMode = activityConfig.RainbowMode;
-        if (ImGui.Checkbox($"Rainbow Mode###{activityConfigId}Rainbow", ref rainbowMode))
-        {
-            activityConfig.RainbowMode = rainbowMode;
-            Config.Save();
-        }
 
         ImGui.SameLine();
 
         var checkboxSize = new Vector2(ImGui.GetTextLineHeightWithSpacing(), ImGui.GetTextLineHeightWithSpacing());
 
-        ImGui.BeginDisabled(activityConfig.RainbowMode);
         var color = activityConfig.Color;
         if (ImGuiHelper.DrawColorPicker($"Color###{activityConfigId}Color", ref color, checkboxSize))
         {
             activityConfig.Color = color;
             Config.Save();
         }
-        ImGui.EndDisabled();
 
         // Preset gradients handle glow internally in Honorific; show picker only for no-gradient or two-color.
         if (activityConfig.GradientColourSet == null || activityConfig.GradientColourSet == -1)
