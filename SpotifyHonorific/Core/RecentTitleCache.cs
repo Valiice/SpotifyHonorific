@@ -14,19 +14,30 @@ namespace SpotifyHonorific.Core;
 // phase happens to be showing at the exact moment someone right-clicks.
 public sealed class RecentTitleCache
 {
-    private const int MaxDistinctValues = 2;
+    private const int SongParts = 2;
     private const double MaxAgeSeconds = 40.0;
     // Phases of the default template are ~10s apart within one ~30s cycle;
     // two samples further apart than this likely straddle a song change.
     private const double SameCycleWindowSeconds = 15.0;
+    private const string DisplaySeparator = " · ";
 
     private sealed class Sample
     {
-        public required string Text { get; set; }
+        public required string Text { get; init; }
+        public required DateTime FirstSeenAt { get; init; }
         public required DateTime SeenAt { get; set; }
     }
 
-    private readonly Dictionary<string, List<Sample>> _samplesByCharacter = new();
+    private sealed class Listener
+    {
+        public List<Sample> Samples { get; } = [];
+
+        // Set once one text came back after the other was shown. That proves the two
+        // cycle within one song, so the pair is kept however long each phase lasts.
+        public bool Alternated { get; set; }
+    }
+
+    private readonly Dictionary<string, Listener> _listeners = new();
     private readonly HashSet<string> _knownSpotifyListeners = new();
 
     public void Record(string characterName, string cleanedTitle, DateTime seenAt)
@@ -45,71 +56,70 @@ public sealed class RecentTitleCache
 
         if (SpotifyPlaceholderDetector.IsNoInfoPhase(cleanedTitle)) return;
 
-        if (!_samplesByCharacter.TryGetValue(characterName, out var samples))
+        if (!_listeners.TryGetValue(characterName, out var listener))
         {
-            samples = new List<Sample>();
-            _samplesByCharacter[characterName] = samples;
+            listener = new Listener();
+            _listeners[characterName] = listener;
         }
 
-        samples.RemoveAll(s => (seenAt - s.SeenAt).TotalSeconds > MaxAgeSeconds);
+        var samples = listener.Samples;
+        if (samples.RemoveAll(s => (seenAt - s.SeenAt).TotalSeconds > MaxAgeSeconds) > 0)
+        {
+            listener.Alternated = false;
+        }
 
-        var existing = samples.FirstOrDefault(s => s.Text == cleanedTitle);
+        var existing = samples.Find(s => s.Text == cleanedTitle);
         if (existing != null)
         {
+            listener.Alternated |= samples.Exists(s => s.SeenAt > existing.SeenAt);
             existing.SeenAt = seenAt;
             return;
         }
 
-        samples.Add(new Sample { Text = cleanedTitle, SeenAt = seenAt });
-        if (samples.Count > MaxDistinctValues)
+        // A third text means the song changed. Keeping any older text would pair it with the new song.
+        if (samples.Count >= SongParts)
         {
-            // Evict by SeenAt, not list position: re-seeing an existing sample
-            // refreshes its timestamp in place without moving it, so the list
-            // head is not necessarily the oldest sample.
-            samples.Remove(samples.MinBy(s => s.SeenAt)!);
+            samples.Clear();
+            listener.Alternated = false;
         }
+
+        samples.Add(new Sample { Text = cleanedTitle, FirstSeenAt = seenAt, SeenAt = seenAt });
     }
 
     public bool IsKnownSpotifyListener(string characterName) => _knownSpotifyListeners.Contains(characterName);
 
-    // The individual fresh sample texts, oldest first, used as match hints
-    // so the queue action can prefer a search result whose track name equals
-    // something we actually saw in the player's title.
+    // The texts that make up the player's current song, in the order they
+    // first appeared, so the result reads the same in every phase of the cycle.
     public IReadOnlyList<string> GetFreshSamples(string characterName, DateTime now)
     {
-        if (!_samplesByCharacter.TryGetValue(characterName, out var samples)) return [];
+        if (!_listeners.TryGetValue(characterName, out var listener)) return [];
 
-        return samples
-            .Where(s => (now - s.SeenAt).TotalSeconds <= MaxAgeSeconds)
-            .OrderBy(s => s.SeenAt)
-            .Select(s => s.Text)
-            .ToList();
-    }
+        var fresh = listener.Samples.FindAll(s => (now - s.SeenAt).TotalSeconds <= MaxAgeSeconds);
+        if (fresh.Count == 0) return [];
 
-    public string? BuildSearchQuery(string characterName, DateTime now)
-    {
-        if (!_samplesByCharacter.TryGetValue(characterName, out var samples)) return null;
-
-        var fresh = samples
-            .Where(s => (now - s.SeenAt).TotalSeconds <= MaxAgeSeconds)
-            .OrderBy(s => s.SeenAt)
-            .ToList();
-
-        if (fresh.Count == 0) return null;
-
-        var newest = fresh[^1];
+        var newest = fresh.MaxBy(s => s.SeenAt)!;
 
         // A sample already containing a "Track - Artist" pattern is complete
         // on its own; appending an older sample only risks polluting the
         // query with text left over from a previous song.
-        if (SongTitleHeuristic.HasTrackArtistPattern(newest.Text)) return newest.Text;
+        if (fresh.Count == 1 || SongTitleHeuristic.HasTrackArtistPattern(newest.Text)) return [newest.Text];
 
-        if (fresh.Count == 1) return newest.Text;
+        var oldest = fresh.MinBy(s => s.SeenAt)!;
+        var sameSong = listener.Alternated || (newest.SeenAt - oldest.SeenAt).TotalSeconds <= SameCycleWindowSeconds;
+        if (!sameSong) return [newest.Text];
 
-        var previous = fresh[^2];
-        if ((newest.SeenAt - previous.SeenAt).TotalSeconds > SameCycleWindowSeconds) return newest.Text;
+        fresh.Sort(static (a, b) => a.FirstSeenAt.CompareTo(b.FirstSeenAt));
+        return fresh.ConvertAll(s => s.Text);
+    }
 
-        return $"{previous.Text} {newest.Text}";
+    public string? BuildSearchQuery(string characterName, DateTime now) => Join(characterName, now, " ");
+
+    public string? DescribeSong(string characterName, DateTime now) => Join(characterName, now, DisplaySeparator);
+
+    private string? Join(string characterName, DateTime now, string separator)
+    {
+        var parts = GetFreshSamples(characterName, now);
+        return parts.Count == 0 ? null : string.Join(separator, parts);
     }
 
     // Diagnostic report only: which characters we know about and how much
@@ -117,7 +127,7 @@ public sealed class RecentTitleCache
     // beyond this process (the report anonymizes the names).
     internal IReadOnlyList<(string CharacterName, bool KnownListener, int FreshSampleCount)> GetDiagnosticSnapshot(DateTime now)
     {
-        var names = new HashSet<string>(_samplesByCharacter.Keys);
+        var names = new HashSet<string>(_listeners.Keys);
         names.UnionWith(_knownSpotifyListeners);
 
         return names

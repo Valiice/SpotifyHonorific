@@ -3,6 +3,7 @@ using Dalamud.Plugin.Services;
 using SpotifyHonorific.Utils;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 
 namespace SpotifyHonorific.Core;
 
@@ -27,6 +28,14 @@ public sealed class NearbyTitleWatcher
     private double _timer;
     private int _cursor; // 0 means no pass in progress; otherwise the next slot to process
     private DateTime _passStartedAt;
+    private DateTime _previousPassStartedAt;
+
+    private readonly HashSet<string> _tracePresentPlayers = [];
+    private long _tracePassStartTimestamp;
+    private long _tracePassCpuTicks;
+    private int _tracePassFrames;
+    private int _tracePassPlayers;
+    private int _tracePassTitles;
 
     public NearbyTitleWatcher(IObjectTable objectTable, IHonorificTitleReader titleReader, RecentTitleCache recentTitleCache)
     {
@@ -49,21 +58,73 @@ public sealed class NearbyTitleWatcher
             // Index 0 is always the local player (see Updater.cs character index 0
             // usage for Honorific.SetCharacterTitle/ClearCharacterTitle), skip it.
             _cursor = 1;
+            _previousPassStartedAt = _passStartedAt;
             _passStartedAt = DateTime.Now;
+            StartPassTrace();
         }
 
+        var sliceStart = Stopwatch.GetTimestamp();
         var length = _objectTable.Length;
         var end = Math.Min(_cursor + SlotsPerFrame, length);
         for (var i = _cursor; i < end; i++)
         {
             if (_objectTable[i] is not IPlayerCharacter playerCharacter) continue;
-            if (!_titleReader.TryGetTitle(i, out var title)) continue;
 
             var characterName = playerCharacter.Name.TextValue;
-            _history.Upsert(characterName, title, _passStartedAt);
-            _recentTitleCache.Record(characterName, TitleTextCleaner.Clean(title), _passStartedAt);
+            _tracePassPlayers++;
+            if (Diagnostics.Enabled) _tracePresentPlayers.Add(characterName);
+
+            if (!_titleReader.TryGetTitle(i, out var title)) continue;
+
+            _tracePassTitles++;
+            var cleaned = TitleTextCleaner.Clean(title);
+            var changed = _history.Upsert(characterName, title, _passStartedAt);
+            _recentTitleCache.Record(characterName, cleaned, _passStartedAt);
+            if (changed && Diagnostics.Enabled) TraceTitle(characterName, title, cleaned);
         }
 
+        _tracePassCpuTicks += Stopwatch.GetTimestamp() - sliceStart;
+        _tracePassFrames++;
         _cursor = end >= length ? 0 : end;
+        if (_cursor == 0 && Diagnostics.Enabled) TracePassEnd(length);
+    }
+
+    private void StartPassTrace()
+    {
+        _tracePresentPlayers.Clear();
+        _tracePassStartTimestamp = Stopwatch.GetTimestamp();
+        _tracePassCpuTicks = 0;
+        _tracePassFrames = 0;
+        _tracePassPlayers = 0;
+        _tracePassTitles = 0;
+    }
+
+    private void TraceTitle(string characterName, string rawTitle, string cleaned)
+    {
+        var kind = SpotifyPlaceholderDetector.IsPlaceholder(cleaned) ? "placeholder"
+            : SpotifyPlaceholderDetector.IsNoInfoPhase(cleaned) ? "noinfo"
+            : "text";
+        Diagnostics.Event(
+            $"nearby title: player='{characterName}' raw='{rawTitle}' clean='{cleaned}' kind={kind} " +
+            $"likelySong={SongTitleHeuristic.LooksLikeSong(rawTitle)} knownListener={_recentTitleCache.IsKnownSpotifyListener(characterName)} " +
+            $"query='{_recentTitleCache.BuildSearchQuery(characterName, _passStartedAt)}'");
+    }
+
+    private void TracePassEnd(int tableLength)
+    {
+        foreach (var entry in _history.Entries)
+        {
+            if (entry.LastSeen != _previousPassStartedAt) continue;
+
+            Diagnostics.Event(
+                $"nearby gone: player='{entry.CharacterName}' lastTitle='{entry.RawTitle}' " +
+                $"stillInObjectTable={_tracePresentPlayers.Contains(entry.CharacterName)} staysInHistory=True");
+        }
+
+        var wallMs = Stopwatch.GetElapsedTime(_tracePassStartTimestamp).TotalMilliseconds;
+        var cpuMs = _tracePassCpuTicks * 1000.0 / Stopwatch.Frequency;
+        Diagnostics.Event(
+            $"nearby pass: table={tableLength} players={_tracePassPlayers} titles={_tracePassTitles} history={_history.Entries.Count} " +
+            $"frames={_tracePassFrames} wallMs={wallMs:0.0} cpuMs={cpuMs:0.000}");
     }
 }

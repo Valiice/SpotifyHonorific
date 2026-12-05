@@ -51,7 +51,7 @@ public class RecentTitleCacheTests
     }
 
     [Fact]
-    public void Record_MoreThanTwoDistinctValues_KeepsOnlyMostRecentTwo()
+    public void Record_ThirdDistinctValue_StartsANewSongWithoutTheOldTexts()
     {
         var cache = new RecentTitleCache();
 
@@ -59,16 +59,43 @@ public class RecentTitleCacheTests
         cache.Record("Xm'zora Tia", "Second", BaseTime.AddSeconds(10));
         cache.Record("Xm'zora Tia", "Third", BaseTime.AddSeconds(20));
 
-        cache.BuildSearchQuery("Xm'zora Tia", BaseTime.AddSeconds(20)).Should().Be("Second Third");
+        cache.BuildSearchQuery("Xm'zora Tia", BaseTime.AddSeconds(20)).Should().Be("Third");
     }
 
     [Fact]
-    public void Record_ExistingSampleRefreshedBeforeEviction_EvictsOldestBySeenAtNotListPosition()
+    public void CyclingTitle_ReadsTheSameInEveryPhase()
     {
-        // Re-seeing a sample refreshes its SeenAt in place without moving it
-        // in the list, so evicting the positional head would remove the
-        // refreshed (newer) sample and keep a stale one, which then gets
-        // combined into a corrupted cross-song query.
+        var cache = new RecentTitleCache();
+        var seen = new HashSet<string?>();
+
+        // Default template: 10s filler, 10s track, 10s artist, polled every 3s.
+        for (var second = 12; second <= 120; second += 3)
+        {
+            var phase = second % 30;
+            var title = phase < 10 ? "Listening to Spotify" : phase < 20 ? "Sao Paulo" : "The Weeknd";
+            cache.Record("Max Impala", title, BaseTime.AddSeconds(second));
+            if (second >= 21) seen.Add(cache.DescribeSong("Max Impala", BaseTime.AddSeconds(second)));
+        }
+
+        seen.Should().Equal("Sao Paulo · The Weeknd");
+    }
+
+    [Fact]
+    public void SongChange_NeverPairsTheOldSongWithTheNewOne()
+    {
+        var cache = new RecentTitleCache();
+        cache.Record("Max Impala", "Sao Paulo", BaseTime);
+        cache.Record("Max Impala", "The Weeknd", BaseTime.AddSeconds(10));
+        cache.Record("Max Impala", "Sao Paulo", BaseTime.AddSeconds(20));
+
+        cache.Record("Max Impala", "Timeless", BaseTime.AddSeconds(23));
+
+        cache.BuildSearchQuery("Max Impala", BaseTime.AddSeconds(23)).Should().Be("Timeless");
+    }
+
+    [Fact]
+    public void Record_NewTrackAfterACompletePair_DropsBothOldTexts()
+    {
         var cache = new RecentTitleCache();
 
         cache.Record("Xm'zora Tia", "TrackA", BaseTime);
@@ -77,8 +104,8 @@ public class RecentTitleCacheTests
         cache.Record("Xm'zora Tia", "TrackC", BaseTime.AddSeconds(15));
 
         cache.GetFreshSamples("Xm'zora Tia", BaseTime.AddSeconds(15))
-            .Should().Equal("TrackA", "TrackC");
-        cache.BuildSearchQuery("Xm'zora Tia", BaseTime.AddSeconds(15)).Should().Be("TrackA TrackC");
+            .Should().Equal("TrackC");
+        cache.BuildSearchQuery("Xm'zora Tia", BaseTime.AddSeconds(15)).Should().Be("TrackC");
     }
 
     [Fact]

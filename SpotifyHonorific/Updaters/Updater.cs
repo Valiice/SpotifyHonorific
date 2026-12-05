@@ -565,7 +565,7 @@ public class Updater : IDisposable
         _currentTrackId = track.Id;
 
         var activityConfig = _config.WithLock(() =>
-            ValidationHelper.FindActiveConfig(_config.ActivityConfigs, _config.ActiveConfigName));
+            ValidationHelper.FindActiveConfig(_config.ActivityConfigs, _config.ActiveConfigId));
 
         if (activityConfig == null)
         {

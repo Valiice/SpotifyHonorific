@@ -1,5 +1,6 @@
-using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility;
+using Dalamud.Interface.Utility.Raii;
+using SpotifyHonorific.Windows;
 using Dalamud.Bindings.ImGui;
 using System.Numerics;
 
@@ -7,24 +8,14 @@ namespace SpotifyHonorific.Utils;
 
 public class ImGuiHelper
 {
-    /// <summary>
-    /// Displays wrapped text in red (error) color.
-    /// </summary>
-    public static void TextError(string text)
-    {
-        ImGui.PushStyleColor(ImGuiCol.Text, ImGuiColors.DalamudRed);
-        ImGui.TextWrapped(text);
-        ImGui.PopStyleColor();
-    }
+    public static void TextError(string text) => TextWrapped(text, Theme.Red);
 
-    /// <summary>
-    /// Displays wrapped text in orange (warning) color.
-    /// </summary>
-    public static void TextWarning(string text)
+    public static void TextWarning(string text) => TextWrapped(text, Theme.Amber);
+
+    private static void TextWrapped(string text, Vector4 color)
     {
-        ImGui.PushStyleColor(ImGuiCol.Text, ImGuiColors.DalamudOrange);
+        using var textColor = ImRaii.PushColor(ImGuiCol.Text, color);
         ImGui.TextWrapped(text);
-        ImGui.PopStyleColor();
     }
 
     // Source: https://github.com/Caraxi/Honorific/blob/1.4.1.0/ConfigWindow.cs#L826

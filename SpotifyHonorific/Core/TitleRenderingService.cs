@@ -9,7 +9,7 @@ namespace SpotifyHonorific.Core;
 
 public class TitleRenderingService
 {
-    private const ushort MAX_TITLE_LENGTH = 32;
+    internal const ushort MAX_TITLE_LENGTH = 32;
 
     private readonly TemplateCache _templateCache;
     private readonly IPluginLog _pluginLog;

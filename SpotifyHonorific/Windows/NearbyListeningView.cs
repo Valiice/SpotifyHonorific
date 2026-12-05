@@ -1,9 +1,10 @@
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Utility.Raii;
 using Dalamud.Plugin.Services;
 using SpotifyHonorific.Core;
 using SpotifyHonorific.Utils;
 using System;
-using System.Linq;
+using System.Collections.Generic;
 
 namespace SpotifyHonorific.Windows;
 
@@ -14,12 +15,24 @@ public class NearbyListeningView
 {
     private const ushort SEARCH_MAX_LENGTH = 100;
 
+    // The watcher only finishes a pass every few seconds, so filtering and formatting the rows every frame would be wasted work.
+    private const double RowRefreshSeconds = 0.5;
+
+    // A scan runs every three seconds, so a row older than this was missed by several scans: the player left or cleared their title.
+    private const double StaleSeconds = 10;
+
     private readonly NearbyTitleWatcher _nearbyTitleWatcher;
     private readonly RecentTitleCache _recentTitleCache;
     private readonly TrackQueueService _trackQueueService;
     private readonly IChatGui _chatGui;
+    private readonly List<Row> _rows = [];
     private string _searchFilter = string.Empty;
     private bool _onlyShowLikelySongs = true;
+    private bool _rowsStale = true;
+    private double _rowsBuiltAt;
+    private string _lastRowsTrace = string.Empty;
+
+    private readonly record struct Row(string CharacterName, string Title, bool IsStale, string LastSeen);
 
     public NearbyListeningView(NearbyTitleWatcher nearbyTitleWatcher, RecentTitleCache recentTitleCache, TrackQueueService trackQueueService, IChatGui chatGui)
     {
@@ -31,8 +44,8 @@ public class NearbyListeningView
 
     public void Draw()
     {
-        ImGui.InputTextWithHint("##nearbySearch", "Search by song title...", ref _searchFilter, SEARCH_MAX_LENGTH);
-        ImGui.Checkbox("Only show likely song titles", ref _onlyShowLikelySongs);
+        _rowsStale |= ImGui.InputTextWithHint("##nearbySearch", "Search by song title...", ref _searchFilter, SEARCH_MAX_LENGTH);
+        _rowsStale |= ImGui.Checkbox("Only show likely song titles", ref _onlyShowLikelySongs);
         if (ImGui.IsItemHovered())
         {
             ImGui.SetTooltip("Best-effort guess based on music symbols (♪) or a \"Track - Artist\" pattern in the title. Not reliable, Honorific titles are free text with no way to tell what set them.");
@@ -44,80 +57,121 @@ public class NearbyListeningView
         ImGui.TextDisabled("Tip: song matching needs to see both the track and artist in a player's cycling title. Wait a few seconds after someone appears before queueing for the best result.");
         ImGui.PopTextWrapPos();
 
-        var entries = _nearbyTitleWatcher.History
-            .Where(e => !_onlyShowLikelySongs
-                || SongTitleHeuristic.LooksLikeSong(e.RawTitle)
-                || _recentTitleCache.IsKnownSpotifyListener(e.CharacterName))
-            .Where(e => string.IsNullOrEmpty(_searchFilter) || e.RawTitle.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        RefreshRowsIfDue();
 
-        if (entries.Count == 0)
+        if (_rows.Count == 0)
         {
-            ImGui.TextUnformatted(_nearbyTitleWatcher.History.Count == 0
+            ImGui.TextColored(Theme.Muted, _nearbyTitleWatcher.History.Count == 0
                 ? "No nearby Honorific titles seen yet."
                 : "No titles match your filters.");
             return;
         }
 
-        if (!ImGui.BeginTable("nearbyListeningTable", 4, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg))
+        if (!ImGui.BeginTable("nearbyListeningTable", 4, ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg))
         {
             return;
         }
 
-        ImGui.TableSetupColumn("Player");
-        ImGui.TableSetupColumn("Title");
-        ImGui.TableSetupColumn("Last Seen");
-        ImGui.TableSetupColumn("");
+        ImGui.TableSetupColumn("Player", ImGuiTableColumnFlags.WidthFixed);
+        ImGui.TableSetupColumn("Title", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn("Last Seen", ImGuiTableColumnFlags.WidthFixed);
+        ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthFixed);
         ImGui.TableHeadersRow();
 
-        foreach (var entry in entries)
+        foreach (var row in _rows)
         {
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn();
-            ImGui.TextUnformatted(entry.CharacterName);
-            ImGui.TableNextColumn();
-            DrawTitleCell(entry);
-            ImGui.TableNextColumn();
-            ImGui.TextUnformatted(entry.LastSeen.ToString("T"));
-            ImGui.TableNextColumn();
-            if (ImGui.Button($"Queue###queueBtn{entry.CharacterName}"))
-            {
-                QueueForCharacter(entry.CharacterName);
-            }
-            if (ImGui.IsItemHovered())
-            {
-                var query = _recentTitleCache.BuildSearchQuery(entry.CharacterName, DateTime.Now);
-                ImGui.SetTooltip(query != null
-                    ? $"Spotify will search for: {query}"
-                    : "Nothing usable seen yet, wait a few seconds for their title to cycle.");
-            }
+            DrawRow(row);
         }
 
         ImGui.EndTable();
     }
 
-    private void DrawTitleCell(NearbyPlayerEntry entry)
+    private void DrawRow(Row row)
     {
-        // Mid-cycle no-info phases ("Listening to Spotify", playback timers)
-        // aren't worth displaying, show the last real song text we cached
-        // for this character instead, when we have it.
-        if (SpotifyPlaceholderDetector.IsNoInfoPhase(TitleTextCleaner.Clean(entry.RawTitle)))
+        using var id = ImRaii.PushId(row.CharacterName);
+        ImGui.TableNextRow();
+        using (ImRaii.PushColor(ImGuiCol.Text, Theme.Muted, row.IsStale))
         {
-            var lastKnown = _recentTitleCache.BuildSearchQuery(entry.CharacterName, DateTime.Now);
-            if (lastKnown != null)
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(row.CharacterName);
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(row.Title);
+            if (ImGui.IsItemHovered())
             {
-                ImGui.TextDisabled($"{lastKnown} (last seen)");
-                return;
+                ImGui.SetTooltip(row.Title);
             }
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(row.LastSeen);
+        }
+        ImGui.TableNextColumn();
+        if (ImGui.Button("Queue"))
+        {
+            QueueForCharacter(row.CharacterName);
+        }
+        if (ImGui.IsItemHovered())
+        {
+            var query = _recentTitleCache.BuildSearchQuery(row.CharacterName, DateTime.Now);
+            ImGui.SetTooltip(query != null
+                ? $"Spotify will search for: {query}"
+                : "Nothing usable seen yet, wait a few seconds for their title to cycle.");
+        }
+    }
+
+    private void RefreshRowsIfDue()
+    {
+        var time = ImGui.GetTime();
+        if (!_rowsStale && time - _rowsBuiltAt < RowRefreshSeconds) return;
+
+        _rowsStale = false;
+        _rowsBuiltAt = time;
+        _rows.Clear();
+
+        var now = DateTime.Now;
+        foreach (var entry in _nearbyTitleWatcher.History)
+        {
+            // A cycling title shows the track, the artist or a filler in turn. The remembered song reads the same in every phase.
+            var song = _recentTitleCache.DescribeSong(entry.CharacterName, now);
+            if (!MatchesFilters(entry, song)) continue;
+
+            _rows.Add(new Row(
+                entry.CharacterName,
+                song ?? entry.RawTitle,
+                (now - entry.LastSeen).TotalSeconds > StaleSeconds,
+                entry.LastSeen.ToString("T")));
         }
 
-        ImGui.TextUnformatted(entry.RawTitle);
+        if (Diagnostics.Enabled) TraceRows();
+    }
+
+    private void TraceRows()
+    {
+        var shown = new System.Text.StringBuilder();
+        foreach (var row in _rows)
+        {
+            shown.Append($" | {row.CharacterName}='{row.Title}'");
+        }
+
+        Diagnostics.Changed(ref _lastRowsTrace,
+            $"nearby view: rows={_rows.Count} history={_nearbyTitleWatcher.History.Count} filter='{_searchFilter}' onlySongs={_onlyShowLikelySongs}{shown}");
+    }
+
+    private bool MatchesFilters(NearbyPlayerEntry entry, string? song)
+    {
+        var likelySong = !_onlyShowLikelySongs
+            || SongTitleHeuristic.LooksLikeSong(entry.RawTitle)
+            || _recentTitleCache.IsKnownSpotifyListener(entry.CharacterName);
+
+        return likelySong
+            && (string.IsNullOrEmpty(_searchFilter)
+                || entry.RawTitle.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase)
+                || (song?.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase) ?? false));
     }
 
     private void QueueForCharacter(string characterName)
     {
         var now = DateTime.Now;
         var query = _recentTitleCache.BuildSearchQuery(characterName, now);
+        Diagnostics.Event($"nearby queue: player='{characterName}' query='{query}' samples='{string.Join(" | ", _recentTitleCache.GetFreshSamples(characterName, now))}'");
         if (query == null)
         {
             _chatGui.Print("SpotifyHonorific: Haven't seen their song info yet, wait a few seconds and try again.");

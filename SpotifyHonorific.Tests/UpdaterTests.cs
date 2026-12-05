@@ -282,13 +282,12 @@ public class AuthNotificationTests
 public class UpdaterConfigSelectionTests
 {
     [Fact]
-    public void ProcessTrack_WithActiveConfigName_ShouldUseNamedConfig()
+    public void ProcessTrack_WithActiveConfigId_ShouldUseThatConfig()
     {
         // Arrange
         var mockInterface = NSubstitute.Substitute.For<Dalamud.Plugin.IDalamudPluginInterface>();
         var config = new Config
         {
-            ActiveConfigName = "Config2",
             ActivityConfigs =
             [
                 new() { Name = "Config1" },
@@ -296,10 +295,11 @@ public class UpdaterConfigSelectionTests
                 new() { Name = "Config3" }
             ]
         };
+        config.ActiveConfigId = config.ActivityConfigs[1].Id;
         config.Initialize(mockInterface);
 
         // Act & Assert
-        var selectedConfig = config.ActivityConfigs.FirstOrDefault(c => c.Name == config.ActiveConfigName);
+        var selectedConfig = SpotifyHonorific.Utils.ValidationHelper.FindActiveConfig(config.ActivityConfigs, config.ActiveConfigId);
         selectedConfig.Should().NotBeNull();
         selectedConfig!.Name.Should().Be("Config2");
     }

@@ -46,10 +46,11 @@ public sealed class Plugin : IDalamudPlugin
     {
         Config = PluginInterface.GetPluginConfig() as Config ?? new Config(ActivityConfig.GetDefaults());
         Config.Initialize(PluginInterface);
+        Diagnostics.Start(Config.DebugTrace);
 
-        if (string.IsNullOrEmpty(Config.ActiveConfigName) && Config.ActivityConfigs.Count > 0)
+        if (string.IsNullOrEmpty(Config.ActiveConfigId) && Config.ActivityConfigs.Count > 0)
         {
-            Config.ActiveConfigName = Config.ActivityConfigs[0].Name;
+            Config.ActiveConfigId = Config.ActivityConfigs[0].Id;
             Config.Save();
         }
 

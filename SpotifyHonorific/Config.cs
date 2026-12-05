@@ -36,6 +36,7 @@ public class Config : IPluginConfiguration
     public DateTime LastSpotifyAuthTime { get; set; } = DateTime.MinValue;
 
     public bool EnableDebugLogging { get; set; }
+    public bool DebugTrace { get; set; }
     public bool EnableNotifications { get; set; } = true;
     public bool IsHonorificSupporter { get; set; }
 
@@ -43,7 +44,14 @@ public class Config : IPluginConfiguration
     // 429; polls less often to keep the user under Spotify's limits.
     public bool RateLimitProtection { get; set; }
 
-    public string ActiveConfigName { get; set; } = string.Empty;
+    public string ActiveConfigId { get; set; } = string.Empty;
+
+    // Configs saved before ids existed name the active config instead. Read once on load, never written back.
+    [JsonProperty("ActiveConfigName")]
+    private string? LegacyActiveConfigName { get; set; }
+
+    public bool ShouldSerializeLegacyActiveConfigName() => false;
+
     public List<ActivityConfig> ActivityConfigs { get; set; } = [];
 
     public Config() { }
@@ -57,6 +65,16 @@ public class Config : IPluginConfiguration
     private void OnDeserialized(StreamingContext context)
     {
         _syncLock = new Lock();
+        MigrateLegacyActiveConfigName();
+    }
+
+    private void MigrateLegacyActiveConfigName()
+    {
+        if (string.IsNullOrEmpty(ActiveConfigId) && !string.IsNullOrEmpty(LegacyActiveConfigName))
+        {
+            ActiveConfigId = ActivityConfigs.Find(c => c.Name == LegacyActiveConfigName)?.Id ?? string.Empty;
+        }
+        LegacyActiveConfigName = null;
     }
 
     public void Initialize(IDalamudPluginInterface pluginInterface)

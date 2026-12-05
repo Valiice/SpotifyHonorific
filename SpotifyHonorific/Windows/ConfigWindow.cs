@@ -1,6 +1,4 @@
-using Dalamud.Interface;
-using Dalamud.Interface.Colors;
-using Dalamud.Interface.Components;
+using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
 using Dalamud.Utility;
@@ -15,6 +13,7 @@ using System.Numerics;
 using Scriban;
 using Scriban.Helpers;
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 
 namespace SpotifyHonorific.Windows;
@@ -23,6 +22,28 @@ public class ConfigWindow : Window
 {
     private const int SPOTIFY_CLIENT_ID_MAX_LENGTH = 100;
     private const ushort MAX_INPUT_LENGTH = ushort.MaxValue;
+    private const float SectionIndent = 10;
+    private const float FilterInputHeight = 50;
+    private const float MinTitleInputHeight = 120;
+    private const float VariablesTableHeight = 200;
+    private const float GradientComboWidth = 160;
+    private const float AnimationComboWidth = 100;
+    private const float TabSlideSpeed = 18;
+    private const double ValidationRefreshSeconds = 0.5;
+    private const string BlankTabName = "(Blank)";
+
+    private const string CloseHint = "Hide. /spotifyhonorific config brings it back.";
+    private const string SetupInstructions =
+        "Instructions:\n" +
+        "1. Go to the Spotify Developer Dashboard (developer.spotify.com/dashboard).\n" +
+        "2. Create a new App.\n" +
+        "3. Note the Client ID and paste it here.\n" +
+        "4. In your Spotify App settings, click 'Edit Settings'.\n" +
+        "5. Add 'http://127.0.0.1:5000/callback' to your Redirect URIs.\n" +
+        "6. Click the 'Add' button, then click the 'Save' button at the bottom.\n" +
+        "7. Click the 'Authenticate with Spotify' button (here) to log in.";
+
+    private static readonly string Title = "Spotify Honorific".ToUpperInvariant();
 
     private Config Config { get; init; }
     private ImGuiHelper ImGuiHelper { get; init; }
@@ -36,20 +57,33 @@ public class ConfigWindow : Window
 
     private string _lastAuthTimeString = string.Empty;
     private DateTime _cachedAuthTime;
-    private string? _newlyCreatedTabName;
     private string[] _cachedConfigNames = [];
     private int _cachedConfigCount;
-    private float _kofiButtonWidth;
     private bool _confirmDeleteAll;
+    private readonly TemplatePreview _templatePreview = new();
+    private List<string> _validationErrors = [];
+    private int _validatedRevision = -1;
+    private double _validatedAt;
+    private int _issueCount;
+    private string _issueLabel = string.Empty;
+    private float _belowTitleInputHeight;
+    private readonly Dictionary<ActivityConfig, float> _tabX = [];
+    private ActivityConfig? _selectedConfig;
+    private ActivityConfig? _draggedConfig;
+    private float _dragGrabOffset;
     private bool _pendingSave;
     private bool _authInProgress;
     private string _nerdStatsCache = string.Empty;
     private DateTime _nerdStatsBuiltAt = DateTime.MinValue;
 
-    private static readonly string RecreateText = "Recreate Defaults";
-    private static readonly System.Reflection.PropertyInfo[] UpdaterContextProperties = typeof(UpdaterContext).GetProperties();
+    private const string RecreateText = "Recreate Defaults";
+    private static readonly (string Name, string Type)[] ContextVariables = Array.ConvertAll(
+        typeof(UpdaterContext).GetProperties(),
+        property => ($"Context.{property.Name}", property.PropertyType.ScriptPrettyName()));
+    private static readonly GradientAnimationStyle[] AnimationStyles = [GradientAnimationStyle.Wave, GradientAnimationStyle.Pulse, GradientAnimationStyle.Static];
+    private static readonly string[] AnimationStyleNames = ["Wave", "Pulse", "Static"];
 
-    public ConfigWindow(Config config, ImGuiHelper imGuiHelper, Updater updater, SpotifyAuthenticator spotifyAuthenticator, SpotifyPollingService spotifyPollingService, PlaybackState playbackState, NearbyListeningView nearbyListeningView) : base("Spotify Activity Honorific Config##configWindow")
+    public ConfigWindow(Config config, ImGuiHelper imGuiHelper, Updater updater, SpotifyAuthenticator spotifyAuthenticator, SpotifyPollingService spotifyPollingService, PlaybackState playbackState, NearbyListeningView nearbyListeningView) : base("Spotify Activity Honorific Config##configWindow", Theme.PanelFlags)
     {
         SizeConstraints = new WindowSizeConstraints
         {
@@ -68,37 +102,29 @@ public class ConfigWindow : Window
         _spotifyClientIdBuffer = Config.SpotifyClientId;
     }
 
+    public override void PreDraw() => Theme.PushWindow();
+
+    public override void PostDraw() => Theme.PopWindow();
+
     public override void Draw()
     {
-        DrawKofiButton();
+        using var colors = Theme.PanelColors();
+        using var style = Theme.PanelStyle();
+
+        var open = IsOpen;
+        var showAccount = Theme.Header(Title, ref open, CloseHint);
+        IsOpen = open;
+
         DrawPersistentHeader();
-        ImGui.Separator();
         DrawValidationErrors();
         ImGui.Spacing();
 
-        if (ImGui.BeginTabBar("mainTabBar"))
+        using (var tabBar = ImRaii.TabBar("mainTabBar"))
         {
-            if (ImGui.BeginTabItem("Config"))
+            if (tabBar)
             {
-                ImGui.Spacing();
-                DrawActiveConfigSelector();
-                ImGui.Spacing();
-                DrawActivityConfigTabs();
-                ImGui.EndTabItem();
+                DrawMainTabs(showAccount);
             }
-            if (ImGui.BeginTabItem("Account"))
-            {
-                ImGui.Spacing();
-                DrawAccountTab();
-                ImGui.EndTabItem();
-            }
-            if (ImGui.BeginTabItem("Nearby"))
-            {
-                ImGui.Spacing();
-                NearbyListeningView.Draw();
-                ImGui.EndTabItem();
-            }
-            ImGui.EndTabBar();
         }
 
         // Tab switches hide an edited input before its deactivation check
@@ -109,22 +135,39 @@ public class ConfigWindow : Window
         }
     }
 
-    private void DrawKofiButton()
+    private void DrawMainTabs(bool showAccount)
     {
-        var startPos = ImGui.GetCursorPos();
-        if (_kofiButtonWidth > 0)
+        using (var tab = ImRaii.TabItem("Config"))
         {
-            ImGui.SetCursorPosX(ImGui.GetWindowContentRegionMax().X - _kofiButtonWidth);
+            if (tab)
+            {
+                using var body = ImRaii.Child("configBody");
+                ImGui.Spacing();
+                DrawActiveConfigSelector();
+                ImGui.Spacing();
+                DrawActivityConfigTabs();
+            }
         }
-        if (ImGuiComponents.IconButtonWithText(FontAwesomeIcon.Coffee, "Support",
-            new Vector4(1.0f, 0.35f, 0.35f, 0.9f),
-            new Vector4(1.0f, 0.25f, 0.25f, 1.0f),
-            new Vector4(1.0f, 0.35f, 0.35f, 0.75f)))
+
+        using (var tab = ImRaii.TabItem("Account", showAccount ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None))
         {
-            Dalamud.Utility.Util.OpenLink("https://ko-fi.com/valiice");
+            if (tab)
+            {
+                using var body = ImRaii.Child("accountBody");
+                ImGui.Spacing();
+                DrawAccountTab();
+            }
         }
-        _kofiButtonWidth = ImGui.GetItemRectSize().X;
-        ImGui.SetCursorPos(startPos);
+
+        using (var tab = ImRaii.TabItem("Nearby"))
+        {
+            if (tab)
+            {
+                using var body = ImRaii.Child("nearbyBody");
+                ImGui.Spacing();
+                NearbyListeningView.Draw();
+            }
+        }
     }
 
     private void DrawPersistentHeader()
@@ -176,6 +219,19 @@ public class ConfigWindow : Window
         }
 
         ImGui.Spacing();
+        var debugTrace = Config.DebugTrace;
+        if (ImGui.Checkbox("Debug trace##debugTrace", ref debugTrace))
+        {
+            Config.DebugTrace = Diagnostics.Enabled = debugTrace;
+            Config.Save();
+            Diagnostics.Event("trace enabled");
+        }
+        if (ImGui.IsItemHovered())
+        {
+            ImGui.SetTooltip("Records what the plugin sees and decides, for troubleshooting.\nThe file stays on this computer and contains nearby players' names and titles.");
+        }
+
+        ImGui.Spacing();
         var isSupporter = Config.IsHonorificSupporter;
         if (ImGui.Checkbox("Supporter##supporter", ref isSupporter))
         {
@@ -217,7 +273,7 @@ public class ConfigWindow : Window
         var remaining = SpotifyPollingService.RateLimitGate.Remaining(now);
         if (remaining > TimeSpan.Zero)
         {
-            ImGui.TextColored(ImGuiColors.DalamudOrange, $"Rate limited, polling resumes in {remaining.TotalSeconds:0}s");
+            Theme.Pill($"rate limited, polling resumes in {remaining.TotalSeconds:0}s", Theme.Amber);
         }
 
         ImGui.TextUnformatted(_nerdStatsCache);
@@ -255,27 +311,40 @@ public class ConfigWindow : Window
 
     private void DrawValidationErrors()
     {
-        if (Config.Validate(out var errors))
+        // Validating parses every template, so it only reruns after a save or, while an edit is unsaved, twice a second.
+        var now = ImGui.GetTime();
+        if (Config.Revision != _validatedRevision || (_pendingSave && now - _validatedAt >= ValidationRefreshSeconds))
         {
-            return;
+            Config.Validate(out _validationErrors);
+            _validatedRevision = Config.Revision;
+            _validatedAt = now;
         }
 
-        ImGuiHelper.TextError("⚠ Configuration Issues:");
+        var errors = _validationErrors;
+        if (errors.Count == 0) return;
 
-        ImGui.Indent(10);
+        if (_issueCount != errors.Count)
+        {
+            _issueCount = errors.Count;
+            _issueLabel = errors.Count == 1 ? "1 issue" : $"{errors.Count} issues";
+        }
+
+        ImGui.SameLine();
+        Theme.Pill(_issueLabel, Theme.Red);
+        if (!ImGui.IsItemHovered()) return;
+
+        using var tooltip = ImRaii.Tooltip();
         foreach (var error in errors)
         {
-            ImGuiHelper.TextWarning($"• {error}");
+            ImGui.TextColored(Theme.Amber, error);
         }
-        ImGui.Unindent(10);
-        ImGui.Separator();
     }
 
     private void DrawActiveConfigSelector()
     {
         if (Config.ActivityConfigs.Count == 0)
         {
-            ImGui.TextColored(ImGuiColors.DalamudRed, "No configs available. Create one below.");
+            ImGui.TextColored(Theme.Red, "No configs available. Create one below.");
             return;
         }
 
@@ -293,11 +362,11 @@ public class ConfigWindow : Window
             _cachedConfigCount = Config.ActivityConfigs.Count;
         }
 
-        var currentIndex = ValidationHelper.FindActiveConfigIndex(Config.ActivityConfigs, Config.ActiveConfigName);
+        var currentIndex = ValidationHelper.FindActiveConfigIndex(Config.ActivityConfigs, Config.ActiveConfigId);
 
         if (ImGui.Combo("##activeConfig", ref currentIndex, _cachedConfigNames, _cachedConfigNames.Length))
         {
-            Config.ActiveConfigName = Config.ActivityConfigs[currentIndex].Name;
+            Config.ActiveConfigId = Config.ActivityConfigs[currentIndex].Id;
             Config.Save();
         }
 
@@ -311,7 +380,7 @@ public class ConfigWindow : Window
 
     private void DrawSpotifySetup()
     {
-        ImGui.Text("Spotify Setup");
+        ImGui.TextColored(Theme.Muted, "SPOTIFY SETUP");
 
         if (ImGui.InputText("Spotify Client ID", ref _spotifyClientIdBuffer, SPOTIFY_CLIENT_ID_MAX_LENGTH))
         {
@@ -327,20 +396,6 @@ public class ConfigWindow : Window
 
         ImGui.SameLine();
         DrawAuthenticationState();
-
-        if (ImGui.IsItemHovered())
-        {
-            ImGui.SetTooltip(
-                "Instructions:\n" +
-                "1. Go to the Spotify Developer Dashboard (developer.spotify.com/dashboard).\n" +
-                "2. Create a new App.\n" +
-                "3. Note the Client ID and paste it here.\n" +
-                "4. In your Spotify App settings, click 'Edit Settings'.\n" +
-                "5. Add 'http://127.0.0.1:5000/callback' to your Redirect URIs.\n" +
-                "6. Click the 'Add' button, then click the 'Save' button at the bottom.\n" +
-                "7. Click the 'Authenticate with Spotify' button (here) to log in."
-            );
-        }
     }
 
     private void DrawAuthenticateButton()
@@ -356,28 +411,27 @@ public class ConfigWindow : Window
     {
         if (Config.SpotifyRefreshToken.IsNullOrWhitespace())
         {
-            ImGui.TextColored(ImGuiColors.DalamudRed, "State: Not Authenticated");
+            Theme.Pill("not authenticated", Theme.Red, SetupInstructions);
             return;
         }
 
         if (_cachedAuthTime != Config.LastSpotifyAuthTime)
         {
-            _lastAuthTimeString = $"State: Authenticated (Last refresh: {Config.LastSpotifyAuthTime})";
+            _lastAuthTimeString = $"Last refresh: {Config.LastSpotifyAuthTime}";
             _cachedAuthTime = Config.LastSpotifyAuthTime;
         }
-        ImGui.TextColored(ImGuiColors.ParsedGreen, _lastAuthTimeString);
+        Theme.Pill("authenticated", Theme.Green, SetupInstructions);
+        ImGui.SameLine();
+        ImGui.TextColored(Theme.Muted, _lastAuthTimeString);
     }
 
     private void DrawActivityConfigTabs()
     {
-        var recreateWidth = ImGui.CalcTextSize(RecreateText).X + (ImGui.GetStyle().FramePadding.X * 2.0f);
-        var deleteWidth = ImGui.CalcTextSize("Delete All").X + (ImGui.GetStyle().FramePadding.X * 2.0f);
         var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var windowPadding = ImGui.GetStyle().WindowPadding.X * 2.0f;
-
-        var windowWidth = ImGui.GetWindowWidth();
-        var rightButtonsWidth = recreateWidth + spacing + deleteWidth;
-        var recreatePos = windowWidth - windowPadding - rightButtonsWidth;
+        var deleteWidth = _confirmDeleteAll
+            ? ButtonWidth("Confirm delete all?") + spacing + ButtonWidth("Cancel")
+            : ButtonWidth("Delete All");
+        var recreatePos = ImGui.GetContentRegionMax().X - ButtonWidth(RecreateText) - spacing - deleteWidth;
 
         if (ImGui.Button("New##activityConfigsNew"))
         {
@@ -387,31 +441,31 @@ public class ConfigWindow : Window
             };
             Config.ActivityConfigs.Add(newConfig);
 
-            if (string.IsNullOrEmpty(Config.ActiveConfigName))
+            if (string.IsNullOrEmpty(Config.ActiveConfigId))
             {
-                Config.ActiveConfigName = newConfig.Name;
+                Config.ActiveConfigId = newConfig.Id;
             }
 
-            _newlyCreatedTabName = newConfig.Name;
+            _selectedConfig = newConfig;
 
             Config.Save();
         }
 
         ImGui.SameLine(recreatePos);
 
-        if (ImGui.Button(RecreateText + "##activityConfigsRecreateDefaults"))
+        if (ImGui.Button(RecreateText))
         {
             var defaults = ActivityConfig.GetDefaults();
             Config.ActivityConfigs.AddRange(defaults);
 
-            if (string.IsNullOrEmpty(Config.ActiveConfigName) && defaults.Count > 0)
+            if (string.IsNullOrEmpty(Config.ActiveConfigId) && defaults.Count > 0)
             {
-                Config.ActiveConfigName = defaults[0].Name;
+                Config.ActiveConfigId = defaults[0].Id;
             }
 
             if (defaults.Count > 0)
             {
-                _newlyCreatedTabName = defaults[0].Name;
+                _selectedConfig = defaults[0];
             }
 
             Config.Save();
@@ -420,12 +474,12 @@ public class ConfigWindow : Window
         ImGui.SameLine();
         if (_confirmDeleteAll)
         {
-            using (ImRaii.PushColor(ImGuiCol.Button, ImGuiColors.DalamudRed))
+            using (ImRaii.PushColor(ImGuiCol.Text, Theme.Red))
             {
                 if (ImGui.Button("Confirm delete all?##activityConfigsDeleteAllConfirm"))
                 {
                     Config.ActivityConfigs.Clear();
-                    Config.ActiveConfigName = string.Empty;
+                    Config.ActiveConfigId = string.Empty;
                     Config.Save();
                     _confirmDeleteAll = false;
                 }
@@ -438,7 +492,7 @@ public class ConfigWindow : Window
         }
         else
         {
-            using (ImRaii.PushColor(ImGuiCol.Button, ImGuiColors.DalamudRed))
+            using (ImRaii.PushColor(ImGuiCol.Text, Theme.Red))
             {
                 if (ImGui.Button("Delete All##activityConfigsDeleteAll"))
                 {
@@ -447,36 +501,141 @@ public class ConfigWindow : Window
             }
         }
 
-        if (ImGui.BeginTabBar("activityConfigsTabBar"))
+        if (Config.ActivityConfigs.Count == 0) return;
+
+        DrawConfigTabStrip();
+        ImGui.Separator();
+        DrawSingleActivityTab(_selectedConfig!);
+    }
+
+    // ImGui's reorderable tabs snap, so this strip is hand-drawn: the held tab follows the mouse and the others slide aside.
+    private void DrawConfigTabStrip()
+    {
+        var configs = Config.ActivityConfigs;
+        if (_selectedConfig == null || !configs.Contains(_selectedConfig)) _selectedConfig = configs[^1];
+        if (_tabX.Count > configs.Count) _tabX.Clear();
+        if (_draggedConfig != null && (!ImGui.IsMouseDown(ImGuiMouseButton.Left) || !configs.Contains(_draggedConfig))) _draggedConfig = null;
+
+        var origin = ImGui.GetCursorScreenPos();
+        var stripWidth = ImGui.GetContentRegionAvail().X;
+        var height = ImGui.GetFrameHeight();
+        var gap = ImGui.GetStyle().ItemInnerSpacing.X;
+        var ease = 1f - MathF.Exp(-TabSlideSpeed * ImGui.GetIO().DeltaTime);
+
+        Span<float> widths = stackalloc float[configs.Count];
+        for (var slot = 0; slot < widths.Length; slot++)
         {
-            for (var i = Config.ActivityConfigs.Count - 1; i >= 0; i--)
+            widths[slot] = TabWidth(configs[ListIndex(slot)]);
+        }
+        var shrunk = TabStripLayout.ShrinkToFit(widths, stripWidth, gap);
+
+        // A drag that starts while the tabs below are drawn takes effect next frame, so this frame keeps one consistent answer.
+        var dragged = _draggedConfig;
+        var draggedSlot = dragged == null ? TabStripLayout.NoSwap : ListIndex(configs.IndexOf(dragged));
+        var draggedX = 0f;
+        if (dragged != null)
+        {
+            draggedX = Math.Clamp(ImGui.GetMousePos().X - _dragGrabOffset, origin.X, Math.Max(origin.X, origin.X + stripWidth - widths[draggedSlot]));
+            var targetSlot = TabStripLayout.SwapTarget(widths, draggedSlot, draggedX - origin.X, gap);
+            if (targetSlot != TabStripLayout.NoSwap)
             {
-                DrawSingleActivityTab(Config.ActivityConfigs[i]);
+                SwapTabs(draggedSlot, targetSlot, widths);
+                draggedSlot = targetSlot;
             }
-            ImGui.EndTabBar();
+        }
+
+        var slotX = origin.X;
+        for (var slot = 0; slot < widths.Length; slot++)
+        {
+            var config = configs[ListIndex(slot)];
+            if (config != dragged)
+            {
+                var x = _tabX.TryGetValue(config, out var current) ? current + ((slotX - current) * ease) : slotX;
+                _tabX[config] = x;
+                DrawConfigTab(config, new Vector2(x, origin.Y), new Vector2(widths[slot], height), shrunk);
+            }
+            slotX += widths[slot] + gap;
+        }
+
+        if (dragged != null)
+        {
+            _tabX[dragged] = draggedX;
+            DrawConfigTab(dragged, new Vector2(draggedX, origin.Y), new Vector2(widths[draggedSlot], height), shrunk);
+        }
+
+        ImGui.SetCursorScreenPos(origin);
+        ImGui.Dummy(new Vector2(stripWidth, height));
+    }
+
+    // Tabs show the config list back to front, newest on the left, so a slot and a list index mirror each other.
+    private int ListIndex(int slot) => Config.ActivityConfigs.Count - 1 - slot;
+
+    private void SwapTabs(int slotA, int slotB, Span<float> widths)
+    {
+        var configs = Config.ActivityConfigs;
+        var a = ListIndex(slotA);
+        var b = ListIndex(slotB);
+        (configs[a], configs[b]) = (configs[b], configs[a]);
+        (widths[slotA], widths[slotB]) = (widths[slotB], widths[slotA]);
+        _cachedConfigCount = -1;
+        _pendingSave = true;
+    }
+
+    private void DrawConfigTab(ActivityConfig config, Vector2 position, Vector2 size, bool shrunk)
+    {
+        using var id = ImRaii.PushId(config.GetHashCode());
+        ImGui.SetCursorScreenPos(position);
+        ImGui.InvisibleButton("configTab", size);
+
+        if (ImGui.IsItemActivated())
+        {
+            _selectedConfig = config;
+            _dragGrabOffset = ImGui.GetMousePos().X - position.X;
+        }
+        if (_draggedConfig == null && ImGui.IsItemActive() && ImGui.IsMouseDragging(ImGuiMouseButton.Left))
+        {
+            _draggedConfig = config;
+        }
+
+        var fill = config == _selectedConfig ? Theme.Pressed : ImGui.IsItemHovered() ? Theme.Hover : Vector4.Zero;
+        var draw = ImGui.GetWindowDrawList();
+        var style = ImGui.GetStyle();
+        if (config == _draggedConfig)
+        {
+            draw.AddRectFilled(position, position + size, ImGui.GetColorU32(Theme.Background with { W = 1f }), style.FrameRounding);
+        }
+        draw.AddRectFilled(position, position + size, ImGui.GetColorU32(fill), style.FrameRounding);
+        draw.PushClipRect(position, position + size - new Vector2(style.FramePadding.X, 0), true);
+        draw.AddText(position + style.FramePadding, ImGui.GetColorU32(ImGuiCol.Text), TabLabel(config));
+        draw.PopClipRect();
+
+        if (shrunk && _draggedConfig == null && ImGui.IsItemHovered())
+        {
+            ImGui.SetTooltip(TabLabel(config));
         }
     }
 
+    private static float ButtonWidth(string label) => ImGui.CalcTextSize(label).X + (ImGui.GetStyle().FramePadding.X * 2);
+
+    private static string TabLabel(ActivityConfig config) => string.IsNullOrWhiteSpace(config.Name) ? BlankTabName : config.Name;
+
+    private static float TabWidth(ActivityConfig config) => ButtonWidth(TabLabel(config));
+
     private void DrawSingleActivityTab(ActivityConfig activityConfig)
     {
-        var activityConfigId = $"activityConfigs{activityConfig.GetHashCode()}";
+        using var id = ImRaii.PushId(activityConfig.Id);
         var name = activityConfig.Name;
-        var tabTitle = $"{(name.IsNullOrWhitespace() ? "(Blank)" : name)}###{activityConfigId}TabItem";
 
-        var flags = ImGuiTabItemFlags.None;
-        if (_newlyCreatedTabName != null && _newlyCreatedTabName == activityConfig.Name)
-        {
-            flags = ImGuiTabItemFlags.SetSelected;
-            _newlyCreatedTabName = null;
-        }
+        ImGui.Indent(SectionIndent * ImGuiHelpers.GlobalScale);
 
-        if (!ImGui.BeginTabItem(tabTitle, flags)) return;
+        var buttonSpacing = ImGui.GetStyle().ItemSpacing.X;
+        var totalWidth = ButtonWidth("Export") + ButtonWidth("Import") + ButtonWidth("Delete") + (buttonSpacing * 2);
 
-        ImGui.Indent(10);
-
-        if (ImGui.InputText($"Name###{activityConfigId}Name", ref name, MAX_INPUT_LENGTH))
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - totalWidth - buttonSpacing);
+        if (ImGui.InputTextWithHint("###Name", "Name", ref name, MAX_INPUT_LENGTH))
         {
             activityConfig.Name = name;
+            _cachedConfigCount = -1;
             _pendingSave = true;
         }
         if (ImGui.IsItemDeactivatedAfterEdit())
@@ -484,15 +643,9 @@ public class ConfigWindow : Window
             SaveIfPending();
         }
 
-        var exportWidth = ImGui.CalcTextSize("Export").X + (ImGui.GetStyle().FramePadding.X * 2.0f);
-        var importWidth = ImGui.CalcTextSize("Import").X + (ImGui.GetStyle().FramePadding.X * 2.0f);
-        var deleteWidth = ImGui.CalcTextSize("Delete").X + (ImGui.GetStyle().FramePadding.X * 2.0f);
-        var buttonSpacing = ImGui.GetStyle().ItemSpacing.X;
-        var totalWidth = exportWidth + importWidth + deleteWidth + (buttonSpacing * 2);
+        ImGui.SameLine();
 
-        ImGui.SameLine(ImGui.GetContentRegionAvail().X + ImGui.GetCursorPosX() - totalWidth);
-
-        if (ImGui.Button($"Export###{activityConfigId}Export"))
+        if (ImGui.Button("Export###Export"))
         {
             var json = activityConfig.ExportToJson();
             ImGui.SetClipboardText(json);
@@ -504,7 +657,7 @@ public class ConfigWindow : Window
         }
 
         ImGui.SameLine();
-        if (ImGui.Button($"Import###{activityConfigId}Import"))
+        if (ImGui.Button("Import###Import"))
         {
             var clipboardText = ImGui.GetClipboardText();
             if (ActivityConfig.TryImportFromJson(clipboardText, out var importedConfig, out var error))
@@ -520,6 +673,7 @@ public class ConfigWindow : Window
                 activityConfig.GradientColourSet = importedConfig.GradientColourSet;
                 activityConfig.GradientAnimationStyle = importedConfig.GradientAnimationStyle;
                 activityConfig.Color3 = importedConfig.Color3;
+                _cachedConfigCount = -1;
                 Config.Save();
                 Plugin.ChatGui.Print("✓ Config imported from clipboard!");
             }
@@ -534,28 +688,30 @@ public class ConfigWindow : Window
         }
 
         ImGui.SameLine();
-        using (ImRaii.PushColor(ImGuiCol.Button, ImGuiColors.DalamudRed))
+        using (ImRaii.PushColor(ImGuiCol.Text, Theme.Red))
         {
-            if (ImGui.Button($"Delete###{activityConfigId}Delete"))
+            if (ImGui.Button("Delete###Delete"))
             {
                 Config.ActivityConfigs.Remove(activityConfig);
-                if (Config.ActiveConfigName == activityConfig.Name && Config.ActivityConfigs.Count > 0)
+                _tabX.Remove(activityConfig);
+                if (Config.ActiveConfigId == activityConfig.Id && Config.ActivityConfigs.Count > 0)
                 {
-                    Config.ActiveConfigName = Config.ActivityConfigs[0].Name;
+                    Config.ActiveConfigId = Config.ActivityConfigs[0].Id;
                 }
                 Config.Save();
             }
         }
 
-        DrawTemplateVariablesTable(activityConfigId);
+        DrawTemplateVariablesTable();
 
         var filterTemplate = activityConfig.FilterTemplate;
         var titleTemplate = activityConfig.TitleTemplate;
         var availableWidth = ImGui.GetContentRegionAvail().X;
 
-        if (DrawTemplateInput($"Filter Template (scriban)###{activityConfigId}FilterTemplate",
+        ImGui.TextColored(Theme.Muted, "FILTER TEMPLATE");
+        if (DrawTemplateInput("###FilterTemplate",
                              ref filterTemplate,
-                             new(availableWidth, 50),
+                             new(availableWidth, FilterInputHeight * ImGuiHelpers.GlobalScale),
                              "Expects parsable boolean as output if provided\nSyntax reference available on https://github.com/scriban/scriban"))
         {
             activityConfig.FilterTemplate = filterTemplate;
@@ -566,9 +722,11 @@ public class ConfigWindow : Window
             SaveIfPending();
         }
 
-        if (DrawTemplateInput($"Title Template (scriban)###{activityConfigId}TitleTemplate",
+        ImGui.TextColored(Theme.Muted, "TITLE TEMPLATE");
+        var titleInputHeight = Math.Max(MinTitleInputHeight * ImGuiHelpers.GlobalScale, ImGui.GetContentRegionAvail().Y - _belowTitleInputHeight);
+        if (DrawTemplateInput("###TitleTemplate",
                              ref titleTemplate,
-                             new(availableWidth, 450),
+                             new(availableWidth, titleInputHeight),
                              "Expects single line as output (max: 32 characters)\nSyntax reference available on https://github.com/scriban/scriban"))
         {
             activityConfig.TitleTemplate = titleTemplate;
@@ -579,91 +737,14 @@ public class ConfigWindow : Window
             SaveIfPending();
         }
 
-        DrawTitleStyleSettings(activityConfig, activityConfigId);
+        // The title editor takes whatever height is left, so it needs last frame's size of everything under it.
+        var belowTitleInputStart = ImGui.GetCursorPosY();
+        DrawTitleStyleSettings(activityConfig);
         ImGui.Spacing();
-        DrawTemplatePreview(activityConfig, PlaybackState);
+        _templatePreview.Draw(activityConfig, PlaybackState);
+        _belowTitleInputHeight = ImGui.GetCursorPosY() - belowTitleInputStart;
 
-        ImGui.Unindent();
-        ImGui.EndTabItem();
-    }
-
-    private static void DrawTemplatePreview(ActivityConfig activityConfig, PlaybackState playbackState)
-    {
-        ImGui.Separator();
-        ImGui.Text("Live Preview:");
-        ImGui.Spacing();
-        ImGui.Indent(10);
-
-        var isMock = playbackState.CurrentTrack == null;
-        var track = isMock ? (object)CreateMockSpotifyTrack() : playbackState.CurrentTrack!;
-        var mockContext = new UpdaterContext { SecsElapsed = 0, TrackStartedAt = isMock ? null : playbackState.TrackStartedAt };
-        var activity = TitleRenderingService.CreateActivity(track, mockContext);
-
-        try
-        {
-            var titleTemplate = Template.Parse(activityConfig.TitleTemplate);
-            if (titleTemplate.HasErrors)
-            {
-                ImGuiHelper.TextError($"Template Error: {TemplateHelper.GetTemplateErrors(titleTemplate)}");
-            }
-            else
-            {
-                var renderedTitle = titleTemplate.Render(new { Activity = activity, Context = mockContext }, member => member.Name);
-
-                ImGui.Text("Result:");
-                ImGui.SameLine();
-
-                var colorToUse = activityConfig.Color ?? new Vector3(1, 1, 1);
-                ImGui.TextColored(new Vector4(colorToUse.X, colorToUse.Y, colorToUse.Z, 1), renderedTitle);
-
-                var length = renderedTitle.Length;
-                var lengthColor = length <= 32 ? ImGuiColors.HealerGreen : ImGuiColors.DalamudRed;
-                ImGui.SameLine();
-                ImGui.TextColored(lengthColor, $"({length}/32)");
-
-                if (isMock)
-                {
-                    ImGui.SameLine();
-                    ImGui.TextDisabled("(mock)");
-                }
-
-                if (length > 32)
-                {
-                    ImGuiHelper.TextWarning("⚠ Title exceeds 32 character limit and will be rejected by Honorific plugin.");
-                }
-            }
-
-            if (!string.IsNullOrWhiteSpace(activityConfig.FilterTemplate))
-            {
-                ImGui.Spacing();
-                var filterResult = EvaluateFilterTemplate(activityConfig.FilterTemplate, track);
-                if (filterResult == true)
-                    ImGui.TextColored(ImGuiColors.HealerGreen, "✓ Filter matches");
-                else
-                    ImGui.TextColored(ImGuiColors.DalamudRed, "✗ Filter skipped");
-            }
-        }
-        catch (Exception ex)
-        {
-            ImGuiHelper.TextError($"Preview Error: {ex.Message}");
-        }
-
-        ImGui.Unindent();
-    }
-
-    private static object CreateMockSpotifyTrack()
-    {
-        return new
-        {
-            Name = "Never Gonna Give You Up",
-            Artists = new[]
-            {
-                new { Name = "Rick Astley" }
-            },
-            Album = new { Name = "Whenever You Need Somebody" },
-            DurationMs = 213000,
-            Popularity = 85
-        };
+        ImGui.Unindent(SectionIndent * ImGuiHelpers.GlobalScale);
     }
 
     internal static bool? EvaluateFilterTemplate(string filterTemplate, object track)
@@ -686,14 +767,14 @@ public class ConfigWindow : Window
         }
     }
 
-    private static void DrawTemplateVariablesTable(string activityConfigId)
+    private static void DrawTemplateVariablesTable()
     {
-        if (!ImGui.CollapsingHeader($"Available Template Variables###{activityConfigId}Properties")) return;
+        if (!ImGui.CollapsingHeader("Available Template Variables###Properties")) return;
 
-        if (ImGui.BeginTable($"{activityConfigId}Properties", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable, new(ImGui.GetWindowWidth(), 200)))
+        if (ImGui.BeginTable("Properties", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable, new(ImGui.GetContentRegionAvail().X, VariablesTableHeight * ImGuiHelpers.GlobalScale)))
         {
-            ImGui.TableSetupColumn($"Name###{activityConfigId}PropertyNames", ImGuiTableColumnFlags.WidthStretch);
-            ImGui.TableSetupColumn($"Type###{activityConfigId}PropertyTypes", ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("Name###PropertyNames", ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("Type###PropertyTypes", ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableHeadersRow();
 
             ImGui.TableNextRow(); ImGui.TableNextColumn(); ImGui.Text("Activity.Name"); ImGui.TableNextColumn(); ImGui.Text("System.String");
@@ -704,15 +785,15 @@ public class ConfigWindow : Window
             ImGui.TableNextRow(); ImGui.TableNextColumn(); ImGui.Text("Activity.ProgressMs"); ImGui.TableNextColumn(); ImGui.Text("System.Int32");
             ImGui.TableNextRow(); ImGui.TableNextColumn(); ImGui.Text("Activity.Popularity"); ImGui.TableNextColumn(); ImGui.Text("System.Int32");
 
-            foreach (var property in UpdaterContextProperties)
+            foreach (var (variable, type) in ContextVariables)
             {
                 if (ImGui.TableNextColumn())
                 {
-                    ImGui.Text($"Context.{property.Name}");
+                    ImGui.Text(variable);
                 }
                 if (ImGui.TableNextColumn())
                 {
-                    ImGui.Text(property.PropertyType.ScriptPrettyName());
+                    ImGui.Text(type);
                 }
             }
 
@@ -731,10 +812,10 @@ public class ConfigWindow : Window
         return changed;
     }
 
-    private void DrawTitleStyleSettings(ActivityConfig activityConfig, string activityConfigId)
+    private void DrawTitleStyleSettings(ActivityConfig activityConfig)
     {
         var isPrefix = activityConfig.IsPrefix;
-        if (ImGui.Checkbox($"Prefix###{activityConfigId}Prefix", ref isPrefix))
+        if (ImGui.Checkbox("Prefix###Prefix", ref isPrefix))
         {
             activityConfig.IsPrefix = isPrefix;
             Config.Save();
@@ -746,7 +827,7 @@ public class ConfigWindow : Window
         var checkboxSize = new Vector2(ImGui.GetTextLineHeightWithSpacing(), ImGui.GetTextLineHeightWithSpacing());
 
         var color = activityConfig.Color;
-        if (ImGuiHelper.DrawColorPicker($"Color###{activityConfigId}Color", ref color, checkboxSize))
+        if (ImGuiHelper.DrawColorPicker("Color###Color", ref color, checkboxSize))
         {
             activityConfig.Color = color;
             Config.Save();
@@ -758,8 +839,8 @@ public class ConfigWindow : Window
             ImGui.SameLine();
             var glow = activityConfig.Glow;
             var glowLabel = activityConfig.GradientColourSet == -1
-                ? $"Color 1###{activityConfigId}GradColor1"
-                : $"Glow###{activityConfigId}Glow";
+                ? "Color 1###GradColor1"
+                : "Glow###Glow";
             if (ImGuiHelper.DrawColorPicker(glowLabel, ref glow, checkboxSize))
             {
                 activityConfig.Glow = glow;
@@ -777,16 +858,15 @@ public class ConfigWindow : Window
         else
         {
             ImGui.Spacing();
-            if (ImGui.CollapsingHeader($"Gradient Glow###{activityConfigId}CollapsingGradient"))
+            if (ImGui.CollapsingHeader("Gradient Glow###CollapsingGradient"))
             {
-                ImGui.Indent(10);
-                DrawGradientSettings(activityConfig, activityConfigId, checkboxSize);
-                ImGui.Unindent(10);
+                using var indent = ImRaii.PushIndent(SectionIndent);
+                DrawGradientSettings(activityConfig, checkboxSize);
             }
         }
     }
 
-    private void DrawGradientSettings(ActivityConfig activityConfig, string activityConfigId, Vector2 checkboxSize)
+    private void DrawGradientSettings(ActivityConfig activityConfig, Vector2 checkboxSize)
     {
         var currentLabel = activityConfig.GradientColourSet switch
         {
@@ -795,8 +875,8 @@ public class ConfigWindow : Window
             var i => GradientPresets.GetName(i!.Value)
         };
 
-        ImGui.SetNextItemWidth(160);
-        if (ImGui.BeginCombo($"###{activityConfigId}Gradient", currentLabel))
+        ImGui.SetNextItemWidth(GradientComboWidth * ImGuiHelpers.GlobalScale);
+        if (ImGui.BeginCombo("###Gradient", currentLabel))
         {
             if (ImGui.Selectable("None", activityConfig.GradientColourSet == null))
             {
@@ -833,21 +913,19 @@ public class ConfigWindow : Window
 
         ImGui.SameLine();
         var animStyle = activityConfig.GradientAnimationStyle ?? GradientAnimationStyle.Wave;
-        var animStyles = new[] { GradientAnimationStyle.Wave, GradientAnimationStyle.Pulse, GradientAnimationStyle.Static };
-        var animNames = new[] { "Wave", "Pulse", "Static" };
-        var animIndex = Array.IndexOf(animStyles, animStyle);
+        var animIndex = Array.IndexOf(AnimationStyles, animStyle);
         if (animIndex < 0) animIndex = 0;
-        ImGui.SetNextItemWidth(100);
-        if (ImGui.Combo($"###{activityConfigId}AnimStyle", ref animIndex, animNames, animNames.Length))
+        ImGui.SetNextItemWidth(AnimationComboWidth * ImGuiHelpers.GlobalScale);
+        if (ImGui.Combo("###AnimStyle", ref animIndex, AnimationStyleNames, AnimationStyleNames.Length))
         {
-            activityConfig.GradientAnimationStyle = animStyles[animIndex];
+            activityConfig.GradientAnimationStyle = AnimationStyles[animIndex];
             Config.Save();
         }
 
         if (activityConfig.GradientColourSet == -1)
         {
             var color3 = activityConfig.Color3;
-            if (ImGuiHelper.DrawColorPicker($"Color 2###{activityConfigId}GradColor2", ref color3, checkboxSize))
+            if (ImGuiHelper.DrawColorPicker("Color 2###GradColor2", ref color3, checkboxSize))
             {
                 activityConfig.Color3 = color3;
                 Config.Save();
