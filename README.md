@@ -52,7 +52,7 @@ To connect the plugin to your Spotify account, you need to create a simple "App"
 ![Client ID](images/image3.png)
 
 ### 4. Authenticate In-Game
-1.  Open the plugin settings in FFXIV using `/spotifyhonorific config`.
+1.  Open the plugin settings in FFXIV using `/spotifyhonorific`.
 2.  Paste your **Client ID** into the input field.
 3.  Click the **"Authenticate with Spotify"** button.
 4.  A browser window will open requesting permission. Accept it.
@@ -70,6 +70,8 @@ You can customize how your title looks using [Scriban](https://github.com/scriba
 * **Prefix:** If checked, the text appears before your name. If unchecked, it acts as a standard title (after your name).
 
 ### Behavior
+* **Hide title in duties:** An option in the Account tab. While you are in a duty your song title is removed and the plugin stops checking Spotify. The title comes back when you leave.
+* **Filter template:** Optional. If it renders `false` for a track, no title is shown for that track. If it is empty, broken, or renders anything else, the title is shown. The filter sees the track's own fields, not `Activity.ProgressMs` or `Context`.
 * **AFK pause (in-game only):** When your character's in-game online status is set to **Away from Keyboard** *and* nothing is currently playing on Spotify, the plugin stops polling until either the status clears or music resumes. This is not desktop-idle detection — it only triggers when FFXIV itself marks you as AFK, either via the `/afk` command or via the in-game auto-AFK timer (Character Configuration → General → "Display 'Away from Keyboard' status if idle"). If you've disabled that auto-timer, only a manual `/afk` will engage the pause.
 
 ### Template Variables
@@ -82,7 +84,6 @@ When writing your Title Template, you can use the following variables:
 | `Activity.Album.Name` | String | The name of the album. |
 | `Activity.DurationMs` | Int | Total duration of the track in milliseconds. |
 | `Activity.ProgressMs` | Int | How far into the track playback is in milliseconds. |
-| `Activity.Popularity` | Int | The popularity score (0-100). |
 | `Context.SecsElapsed` | Double | Seconds elapsed since the song started/plugin updated. |
 
 ### Example Templates
@@ -126,12 +127,15 @@ Alternates between the song name (10 seconds) and the artist name (10 seconds), 
 
 ## Commands
 
-  * `/spotifyhonorific config` - Opens the configuration and settings window.
+  * `/spotifyhonorific` or `/spotifyhonorific config` - Opens the settings window.
+  * `/spotifyhonorific nearby` - Shows the songs nearby players are listening to.
+  * `/spotifyhonorific stats` - Prints performance statistics to chat.
 
 ## Troubleshooting
 
-  * **Title not appearing?** Ensure you have the **Honorific** plugin (by Caraxi) installed and enabled.
-  * **"Spotify client is null"?** Your authentication token may have expired. Go to the config and click "Authenticate with Spotify" again.
+  * **Title not appearing?** Ensure you have the **Honorific** plugin (by Caraxi) installed and enabled. The settings window shows a red "Honorific missing" label when it cannot reach Honorific.
+  * **"Spotify authentication required" or "not authenticated"?** Spotify no longer accepts the saved login. Open the Account tab and click "Authenticate with Spotify" again.
+  * **Amber "Spotify problem" label?** Hover it to see what went wrong on the last check. It clears by itself once Spotify answers again.
   * **Not updating while AFK?** Polling only pauses when your in-game online status is **Away from Keyboard** and Spotify isn't playing anything. See the *Behavior* section above for the conditions that flip that status. Desktop-only idle (e.g. alt-tabbed) does not pause polling.
 
 ## Credits

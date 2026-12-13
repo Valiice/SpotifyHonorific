@@ -23,9 +23,10 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static IObjectTable ObjectTable { get; private set; } = null!;
     [PluginService] internal static INotificationManager NotificationManager { get; private set; } = null!;
     [PluginService] internal static IContextMenu ContextMenu { get; private set; } = null!;
+    [PluginService] internal static ICondition Condition { get; private set; } = null!;
 
     private const string CommandName = "/spotifyhonorific";
-    private const string CommandHelpMessage = $"Use {CommandName} config to open the settings window, {CommandName} nearby to see nearby players' titles, or {CommandName} stats to view performance statistics.";
+    private const string CommandHelpMessage = $"Use {CommandName} to open the settings window, {CommandName} nearby to see nearby players' titles, or {CommandName} stats to view performance statistics.";
 
     public Config Config { get; init; }
 
@@ -60,7 +61,7 @@ public sealed class Plugin : IDalamudPlugin
         NearbyTitleWatcher = new NearbyTitleWatcher(ObjectTable, HonorificTitleReader, RecentTitleCache);
         var chatNotifier = new ChatNotifier(ChatGui, Framework);
         SpotifyPollingService = new SpotifyPollingService(Config, PluginLog, chatNotifier);
-        Updater = new(ChatGui, Config, Framework, PluginInterface, PluginLog, ClientState, ObjectTable, PlaybackState, NotificationManager, NearbyTitleWatcher, SpotifyPollingService);
+        Updater = new(ChatGui, Config, Framework, PluginInterface, PluginLog, ClientState, ObjectTable, Condition, PlaybackState, NotificationManager, NearbyTitleWatcher, SpotifyPollingService);
         TrackQueueService = new TrackQueueService(SpotifyPollingService, PluginLog, chatNotifier);
         NearbyTrackContextMenu = new NearbyTrackContextMenu(ContextMenu, HonorificTitleReader, RecentTitleCache, TrackQueueService, PluginLog, ChatGui);
         SpotifyAuthenticator = new SpotifyAuthenticator(Config, PluginLog);
@@ -98,7 +99,7 @@ public sealed class Plugin : IDalamudPlugin
     {
         var trimmedArgs = args.AsSpan().Trim();
 
-        if (trimmedArgs.Equals("config", StringComparison.OrdinalIgnoreCase))
+        if (trimmedArgs.IsEmpty || trimmedArgs.Equals("config", StringComparison.OrdinalIgnoreCase))
         {
             ToggleConfigUI();
         }

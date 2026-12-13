@@ -11,3 +11,27 @@ jobs:
     uses: ./.github/workflows/setup-and-build.yml
     with:
       configuration: Release
+
+  test:
+    runs-on: windows-latest
+    env:
+      DALAMUD_HOME: ${{ github.workspace }}\dalamud
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
+
+      - name: Download Dalamud Latest
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "${{ vars.DALAMUD_ARCHIVE_URL || 'https://goatcorp.github.io/dalamud-distrib/latest.zip' }}" -OutFile dalamud.zip
+          Expand-Archive dalamud.zip -DestinationPath $env:DALAMUD_HOME
+
+      - name: Run Tests
+        run: dotnet test SpotifyHonorific.Tests/SpotifyHonorific.Tests.csproj --configuration Release

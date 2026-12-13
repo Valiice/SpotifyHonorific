@@ -1,8 +1,11 @@
 using Dalamud.Plugin.Services;
 using Newtonsoft.Json;
+using Scriban;
+using Scriban.Runtime;
 using SpotifyAPI.Web;
 using SpotifyHonorific.Activities;
 using SpotifyHonorific.Updaters;
+using System;
 using System.Collections.Generic;
 
 namespace SpotifyHonorific.Core;
@@ -16,6 +19,9 @@ public class TitleRenderingService
     private readonly IChatGui _chatGui;
 
     private bool _warnedAboutTruncation;
+    private string? _reportedTemplateError;
+    private object? _activityTrack;
+    private ScriptObject? _activity;
 
     public TitleRenderingService(TemplateCache templateCache, IPluginLog pluginLog, IChatGui chatGui)
     {
@@ -24,17 +30,41 @@ public class TitleRenderingService
         _chatGui = chatGui;
     }
 
+    public static void WarmUp(ActivityConfig activityConfig, IPluginLog pluginLog, IChatGui chatGui)
+    {
+        try
+        {
+            var service = new TitleRenderingService(new TemplateCache(pluginLog), pluginLog, chatGui);
+            var track = new FullTrack
+            {
+                Name = "Warm up",
+                Artists = [new SimpleArtist { Name = "Warm up" }],
+                Album = new SimpleAlbum { Name = "Warm up" },
+                DurationMs = 1,
+            };
+            var title = service._templateCache.GetOrCreate(activityConfig.TitleTemplate, out _)
+                ?.Render(new { Activity = CreateActivity(track, new UpdaterContext()), Context = new UpdaterContext() }, member => member.Name);
+            service.SerializeTitleData(title ?? string.Empty, activityConfig, isHonorificSupporter: false);
+            HonorificTitleReader.TryExtractCustomTitle("{\"Title\":\"Warm up\"}", out _);
+        }
+        catch (Exception e)
+        {
+            pluginLog.Debug(e, "Title warm-up failed");
+        }
+    }
+
     public string? RenderTitle(ActivityConfig activityConfig, FullTrack track, UpdaterContext context)
     {
         var template = _templateCache.GetOrCreate(activityConfig.TitleTemplate, out var errorMessage);
 
         if (template == null)
         {
-            _chatGui.PrintError($"SpotifyHonorific: {errorMessage}");
+            ReportTemplateErrorOnce(errorMessage);
             return null;
         }
+        _reportedTemplateError = null;
 
-        var title = template.Render(new { Activity = CreateActivity(track, context), Context = context }, member => member.Name);
+        var title = template.Render(new { Activity = GetActivity(track, context), Context = context }, member => member.Name);
 
         if (title.Length > MAX_TITLE_LENGTH)
         {
@@ -45,15 +75,61 @@ public class TitleRenderingService
         return title;
     }
 
+    public bool PassesFilter(ActivityConfig activityConfig, object track)
+    {
+        if (string.IsNullOrWhiteSpace(activityConfig.FilterTemplate)) return true;
+        return PassesFilter(_templateCache.GetOrCreate(activityConfig.FilterTemplate, out _), track);
+    }
+
+    internal static bool PassesFilter(Template? filter, object track)
+    {
+        if (filter == null || filter.HasErrors) return true;
+
+        try
+        {
+            var result = filter.Render(new { Activity = track }, member => member.Name).Trim();
+            return !bool.TryParse(result, out var passes) || passes;
+        }
+        catch (Exception)
+        {
+            return true;
+        }
+    }
+
+    private void ReportTemplateErrorOnce(string? errorMessage)
+    {
+        if (errorMessage == _reportedTemplateError) return;
+        _reportedTemplateError = errorMessage;
+        _chatGui.PrintError($"SpotifyHonorific: {errorMessage}");
+    }
+
+    private ScriptObject GetActivity(object track, UpdaterContext context)
+    {
+        if (!ReferenceEquals(track, _activityTrack) || _activity == null)
+        {
+            _activity = CreateActivity(track, context);
+            _activityTrack = track;
+        }
+
+        var activity = (ScriptObject)_activity.Clone(false);
+        SetProgress(activity, context);
+        return activity;
+    }
+
     // The track's own members plus ProgressMs, kept within the track's length
     // (it would otherwise run past the end while polls are failing).
-    internal static Scriban.Runtime.ScriptObject CreateActivity(object track, UpdaterContext context)
+    internal static ScriptObject CreateActivity(object track, UpdaterContext context)
     {
-        var activity = new Scriban.Runtime.ScriptObject();
-        Scriban.Runtime.ScriptObjectExtensions.Import(activity, track, renamer: member => member.Name);
-        var progressMs = (System.DateTimeOffset.UtcNow - context.TrackStartedAt)?.TotalMilliseconds ?? 0;
-        activity["ProgressMs"] = (int)System.Math.Clamp(progressMs, 0, (int)activity["DurationMs"]!);
+        var activity = new ScriptObject();
+        activity.Import(track, renamer: member => member.Name);
+        SetProgress(activity, context);
         return activity;
+    }
+
+    private static void SetProgress(ScriptObject activity, UpdaterContext context)
+    {
+        var progressMs = (DateTimeOffset.UtcNow - context.TrackStartedAt)?.TotalMilliseconds ?? 0;
+        activity["ProgressMs"] = (int)Math.Clamp(progressMs, 0, (int)activity["DurationMs"]!);
     }
 
     // Honorific rejects titles over the limit outright. Dropping the render

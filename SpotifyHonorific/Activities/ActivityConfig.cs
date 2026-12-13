@@ -14,7 +14,6 @@ public class ActivityConfig
     private static readonly List<ActivityConfig> DEFAULTS = [
         new() {
             Name = "Spotify",
-            TypeName = "Spotify",
             FilterTemplate = """
 {{ true }}
 """,
@@ -30,7 +29,6 @@ public class ActivityConfig
         },
         new() {
             Name = "Spotify Simple",
-            TypeName = "Spotify",
             FilterTemplate = """
 {{ true }}
 """,
@@ -43,7 +41,6 @@ public class ActivityConfig
     // Names can repeat and change, so the active config is tracked by this instead. A string, because Config is read off-thread and a Guid write is not atomic.
     public string Id { get; set; } = NewId();
     public string Name { get; set; } = string.Empty;
-    public string TypeName { get; set; } = string.Empty;
     public string FilterTemplate { get; set; } = string.Empty;
     public string TitleTemplate { get; set; } = string.Empty;
     public bool IsPrefix { get; set; }

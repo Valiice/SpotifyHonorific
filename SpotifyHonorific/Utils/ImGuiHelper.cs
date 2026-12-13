@@ -12,6 +12,8 @@ public class ImGuiHelper
 
     public static void TextWarning(string text) => TextWrapped(text, Theme.Amber);
 
+    public static float ButtonWidth(string label) => ImGui.CalcTextSize(label).X + (ImGui.GetStyle().FramePadding.X * 2);
+
     private static void TextWrapped(string text, Vector4 color)
     {
         using var textColor = ImRaii.PushColor(ImGuiCol.Text, color);
@@ -23,29 +25,24 @@ public class ImGuiHelper
     public bool DrawColorPicker(string label, ref Vector3? color, Vector2 checkboxSize)
     {
         var modified = false;
-        bool comboOpen;
         ImGui.SetNextItemWidth(checkboxSize.X * 2);
+        var frame = color == null ? Vector4.One : new Vector4(color.Value, 1);
+        var cursor = ImGui.GetCursorScreenPos();
+        var parentDrawList = ImGui.GetWindowDrawList();
+
+        // The frame colours must be popped before the popup draws, while the combo itself stays open.
+        var frameColors = ImRaii.PushColor(ImGuiCol.FrameBg, frame)
+            .Push(ImGuiCol.FrameBgActive, frame)
+            .Push(ImGuiCol.FrameBgHovered, frame);
+        using var combo = ImRaii.Combo(label, color == null ? " " : "  ", ImGuiComboFlags.HeightLargest);
+        frameColors.Dispose();
+
         if (color == null)
         {
-            ImGui.PushStyleColor(ImGuiCol.FrameBg, 0xFFFFFFFF);
-            ImGui.PushStyleColor(ImGuiCol.FrameBgActive, 0xFFFFFFFF);
-            ImGui.PushStyleColor(ImGuiCol.FrameBgHovered, 0xFFFFFFFF);
-            var p = ImGui.GetCursorScreenPos();
-            var dl = ImGui.GetWindowDrawList();
-            comboOpen = ImGui.BeginCombo(label, " ", ImGuiComboFlags.HeightLargest);
-            dl.AddLine(p, p + new Vector2(checkboxSize.X), 0xFF0000FF, 3f * ImGuiHelpers.GlobalScale);
-            ImGui.PopStyleColor(3);
-        }
-        else
-        {
-            ImGui.PushStyleColor(ImGuiCol.FrameBg, new Vector4(color.Value, 1));
-            ImGui.PushStyleColor(ImGuiCol.FrameBgActive, new Vector4(color.Value, 1));
-            ImGui.PushStyleColor(ImGuiCol.FrameBgHovered, new Vector4(color.Value, 1));
-            comboOpen = ImGui.BeginCombo(label, "  ", ImGuiComboFlags.HeightLargest);
-            ImGui.PopStyleColor(3);
+            parentDrawList.AddLine(cursor, cursor + new Vector2(checkboxSize.X), 0xFF0000FF, 3f * ImGuiHelpers.GlobalScale);
         }
 
-        if (comboOpen)
+        if (combo)
         {
             if (ImGui.IsWindowAppearing())
             {
@@ -99,8 +96,6 @@ public class ImGuiHelper
             var textSize = ImGui.CalcTextSize("Confirm");
             drawList.AddText(ImGui.GetItemRectMin() + (size / 2) - (textSize / 2), ImGui.ColorConvertFloat4ToU32(new Vector4(_editingColour, 1)) ^ 0x00FFFFFF, "Confirm");
             ImGui.ColorPicker3($"##ColorPick", ref _editingColour, ImGuiColorEditFlags.NoSidePreview | ImGuiColorEditFlags.NoSmallPreview);
-
-            ImGui.EndCombo();
         }
 
         return modified;

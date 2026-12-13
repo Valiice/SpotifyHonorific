@@ -376,7 +376,7 @@ public class RenderThrottleTests
     }
 
     [Theory]
-    [InlineData(false, true, 60_000, 200_000, 2.0)]   // protection off: always 2s
+    [InlineData(false, true, 60_000, 200_000, 2.0)]
     [InlineData(false, false, null, null, 2.0)]
     [InlineData(true, false, null, null, 15.0)]       // nothing playing or paused
     [InlineData(true, true, 5_000, 200_000, 5.0)]     // first 30s of track
@@ -390,7 +390,34 @@ public class RenderThrottleTests
     [InlineData(true, true, 60_000, 0, 5.0)]          // zero duration: safe fallback
     public void ComputeNextPollInterval_MatchesSpec(bool protectionOn, bool hasTrack, int? progressMs, int? durationMs, double expected)
     {
-        Updater.ComputeNextPollInterval(protectionOn, hasTrack, progressMs, durationMs).Should().Be(expected);
+        Updater.ComputeNextPollInterval(protectionOn, hasTrack, progressMs, durationMs, silentSeconds: 0).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(59.0, 2.0)]
+    [InlineData(60.0, 15.0)]
+    [InlineData(3600.0, 15.0)]
+    public void ComputeNextPollInterval_LongSilenceRelaxesWithoutProtection(double silentSeconds, double expected)
+    {
+        Updater.ComputeNextPollInterval(false, false, null, null, silentSeconds).Should().Be(expected);
+    }
+
+    [Fact]
+    public void ComputeNextPollInterval_SilenceNeverSlowsAPlayingTrack()
+    {
+        Updater.ComputeNextPollInterval(false, true, 60_000, 200_000, silentSeconds: 3600).Should().Be(2.0);
+    }
+
+    [Theory]
+    [InlineData(true, true, false, false, true)]
+    [InlineData(false, true, false, false, false)]
+    [InlineData(true, false, false, false, false)]
+    [InlineData(true, true, true, true, false)]
+    [InlineData(true, true, false, true, true)]
+    [InlineData(true, true, true, false, true)]
+    public void ShouldBeActive_MatchesSpec(bool enabled, bool loggedIn, bool pauseInDuties, bool inDuty, bool expected)
+    {
+        Updater.ShouldBeActive(enabled, loggedIn, pauseInDuties, inDuty).Should().Be(expected);
     }
 }
 
@@ -521,6 +548,7 @@ public class UpdaterPerformanceStatsTests
             Substitute.For<IPluginLog>(),
             Substitute.For<IClientState>(),
             Substitute.For<IObjectTable>(),
+            Substitute.For<ICondition>(),
             new PlaybackState(),
             Substitute.For<INotificationManager>(),
             nearbyWatcher,
@@ -630,6 +658,7 @@ public class UpdaterDiagnosticReportTests
             Substitute.For<IPluginLog>(),
             Substitute.For<IClientState>(),
             Substitute.For<IObjectTable>(),
+            Substitute.For<ICondition>(),
             new PlaybackState(),
             Substitute.For<INotificationManager>(),
             watcher,

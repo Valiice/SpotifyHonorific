@@ -26,8 +26,8 @@ This is a **FFXIV Dalamud plugin** that updates a character's honorific title ba
 
 ### Core Components
 
-- **Plugin.cs** - Entry point implementing `IDalamudPlugin`, registers `/spotifyhonorific config` command
-- **Updater.cs** - Core logic: polls Spotify API every 2 seconds, renders titles via Scriban templates, communicates with Honorific plugin via IPC (`Honorific.SetCharacterTitle`, `Honorific.ClearCharacterTitle`)
+- **Plugin.cs** - Entry point implementing `IDalamudPlugin`, registers the `/spotifyhonorific` command
+- **Updater.cs** - Core logic: polls Spotify (2s while playing, 15s after a minute of silence, slower with rate limit protection), renders titles via Scriban templates, communicates with Honorific plugin via IPC (`Honorific.SetCharacterTitle`, `Honorific.ClearCharacterTitle`). `Framework.Update` is only subscribed while enabled, logged in and not paused for a duty
 - **ConfigWindow.cs** - ImGui configuration UI
 - **ActivityConfig.cs** - Customizable activity display profiles with Scriban templates
 
@@ -41,8 +41,9 @@ This is a **FFXIV Dalamud plugin** that updates a character's honorific title ba
 ### Constraints
 
 - **Max title length**: 32 characters
-- **Token refresh**: Every 55 minutes (before 60-minute expiry)
+- **Token refresh**: Five minutes before the `ExpiresIn` Spotify returns (55 minutes in practice)
 - **AFK gating**: only pauses polling when both AFK and no music is playing
+- **Duty pause**: optional (`PauseInDuties`), keyed on the `BoundByDuty`, `BoundByDuty56` and `BoundByDuty95` conditions
 
 ## Code Style
 
@@ -61,6 +62,6 @@ Commit messages appear in the public changelog draft and release notes, so keep 
 ## Tech Stack
 
 - C# / .NET 10.0 (Windows, x64)
-- Dalamud.NET.Sdk 14.0.1
-- SpotifyAPI.Web 7.2.1 (Spotify Web API client)
-- Scriban 6.5.2 (templating)
+- Dalamud.NET.Sdk 15.0.0
+- SpotifyAPI.Web 7.4.2 (Spotify Web API client)
+- Scriban 7.6.1 (templating)

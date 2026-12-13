@@ -2,7 +2,6 @@ using Dalamud.Configuration;
 using Dalamud.Plugin;
 using Newtonsoft.Json;
 using SpotifyHonorific.Activities;
-using SpotifyHonorific.Configuration;
 using System;
 using System.Collections.Generic;
 using System.Runtime.Serialization;
@@ -43,6 +42,8 @@ public class Config : IPluginConfiguration
     // Auto-enabled by SpotifyPollingService the first time Spotify returns a
     // 429; polls less often to keep the user under Spotify's limits.
     public bool RateLimitProtection { get; set; }
+
+    public bool PauseInDuties { get; set; }
 
     public string ActiveConfigId { get; set; } = string.Empty;
 
@@ -87,6 +88,14 @@ public class Config : IPluginConfiguration
         lock (_syncLock)
         {
             Revision++;
+            SaveWithoutRevisionBump();
+        }
+    }
+
+    public void SaveWithoutRevisionBump()
+    {
+        lock (_syncLock)
+        {
             var interfaceToUse = _pluginInterface ?? Plugin.PluginInterface;
             interfaceToUse.SavePluginConfig(this);
         }
@@ -107,7 +116,4 @@ public class Config : IPluginConfiguration
             action();
         }
     }
-
-    public bool Validate(out List<string> errors)
-        => ConfigValidator.Validate(this, out errors);
 }
