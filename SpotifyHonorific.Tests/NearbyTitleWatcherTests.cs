@@ -128,6 +128,28 @@ public class NearbyTitleWatcherTests
         recentTitleCache.IsKnownSpotifyListener("Xm'zora Tia").Should().BeTrue();
     }
 
+    [Fact]
+    public void Update_PlaceholderAfterSong_KeepsLastSongForAPlayerWhoLeaves()
+    {
+        var objectTable = Substitute.For<IObjectTable>();
+        objectTable.Length.Returns(2);
+        objectTable[0].Returns((IGameObject?)null);
+        var nearbyPlayer = MakePlayer("Yu Ria");
+        objectTable[1].Returns(nearbyPlayer);
+
+        var titles = new Queue<string>(["♪Heart of Stone♪", "♪Listening to Spotify♪"]);
+        var titleReader = Substitute.For<IHonorificTitleReader>();
+        titleReader.TryGetTitle(1, out Arg.Any<string>())
+            .Returns(x => { x[1] = titles.Dequeue(); return true; });
+
+        var watcher = new NearbyTitleWatcher(objectTable, titleReader, new RecentTitleCache());
+        watcher.Update(3.0);
+        watcher.Update(3.0);
+
+        watcher.History[0].RawTitle.Should().Be("♪Listening to Spotify♪");
+        watcher.History[0].LastSong.Should().Be("Heart of Stone");
+    }
+
     private static IObjectTable MakeLargeObjectTable(int length)
     {
         var objectTable = Substitute.For<IObjectTable>();

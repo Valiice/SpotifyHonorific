@@ -15,8 +15,7 @@ public class NearbyListeningView
 {
     private const ushort SEARCH_MAX_LENGTH = 100;
 
-    // The watcher only finishes a pass every few seconds, so filtering and formatting the rows every frame would be wasted work.
-    private const double RowRefreshSeconds = 0.5;
+    private const double StaleRefreshSeconds = 5;
 
     // A scan runs every three seconds, so a row older than this was missed by several scans: the player left or cleared their title.
     private const double StaleSeconds = 10;
@@ -30,6 +29,7 @@ public class NearbyListeningView
     private bool _onlyShowLikelySongs = true;
     private bool _rowsStale = true;
     private double _rowsBuiltAt;
+    private int _rowsBuiltForPass = -1;
     private string _lastRowsTrace = string.Empty;
 
     private readonly record struct Row(string CharacterName, string Title, bool IsStale, string LastSeen);
@@ -53,9 +53,10 @@ public class NearbyListeningView
 
         // Most titles cycle between track and artist phases; a queue attempt
         // before both have been observed can only search with half the info.
-        ImGui.PushTextWrapPos(0);
-        ImGui.TextDisabled("Tip: song matching needs to see both the track and artist in a player's cycling title. Wait a few seconds after someone appears before queueing for the best result.");
-        ImGui.PopTextWrapPos();
+        using (ImRaii.TextWrapPos(0))
+        {
+            ImGui.TextDisabled("Tip: song matching needs to see both the track and artist in a player's cycling title. Wait a few seconds after someone appears before queueing for the best result.");
+        }
 
         RefreshRowsIfDue();
 
@@ -67,10 +68,8 @@ public class NearbyListeningView
             return;
         }
 
-        if (!ImGui.BeginTable("nearbyListeningTable", 4, ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg))
-        {
-            return;
-        }
+        using var table = ImRaii.Table("nearbyListeningTable", 4, ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg);
+        if (!table) return;
 
         ImGui.TableSetupColumn("Player", ImGuiTableColumnFlags.WidthFixed);
         ImGui.TableSetupColumn("Title", ImGuiTableColumnFlags.WidthStretch);
@@ -82,8 +81,6 @@ public class NearbyListeningView
         {
             DrawRow(row);
         }
-
-        ImGui.EndTable();
     }
 
     private void DrawRow(Row row)
@@ -120,17 +117,19 @@ public class NearbyListeningView
     private void RefreshRowsIfDue()
     {
         var time = ImGui.GetTime();
-        if (!_rowsStale && time - _rowsBuiltAt < RowRefreshSeconds) return;
+        var pass = _nearbyTitleWatcher.CompletedPasses;
+        if (!_rowsStale && pass == _rowsBuiltForPass && time - _rowsBuiltAt < StaleRefreshSeconds) return;
 
         _rowsStale = false;
         _rowsBuiltAt = time;
+        _rowsBuiltForPass = pass;
         _rows.Clear();
 
         var now = DateTime.Now;
         foreach (var entry in _nearbyTitleWatcher.History)
         {
             // A cycling title shows the track, the artist or a filler in turn. The remembered song reads the same in every phase.
-            var song = _recentTitleCache.DescribeSong(entry.CharacterName, now);
+            var song = _recentTitleCache.DescribeSong(entry.CharacterName, now) ?? entry.LastSong;
             if (!MatchesFilters(entry, song)) continue;
 
             _rows.Add(new Row(

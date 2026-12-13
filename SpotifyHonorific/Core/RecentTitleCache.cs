@@ -76,8 +76,9 @@ public sealed class RecentTitleCache
             return;
         }
 
-        // A third text means the song changed. Keeping any older text would pair it with the new song.
-        if (samples.Count >= SongParts)
+        // A third text means the song changed, and so does any new text after one that stayed on screen longer than any
+        // cycle phase. Keeping the older text would pair it with the new song.
+        if (samples.Count >= SongParts || IsStaticTitle(listener))
         {
             samples.Clear();
             listener.Alternated = false;
@@ -85,6 +86,11 @@ public sealed class RecentTitleCache
 
         samples.Add(new Sample { Text = cleanedTitle, FirstSeenAt = seenAt, SeenAt = seenAt });
     }
+
+    private static bool IsStaticTitle(Listener listener)
+        => listener.Samples.Count == 1
+           && !listener.Alternated
+           && (listener.Samples[0].SeenAt - listener.Samples[0].FirstSeenAt).TotalSeconds > MaxAgeSeconds;
 
     public bool IsKnownSpotifyListener(string characterName) => _knownSpotifyListeners.Contains(characterName);
 
