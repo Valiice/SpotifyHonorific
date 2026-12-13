@@ -14,6 +14,8 @@ public class SpotifyAuthenticator : IDisposable
 {
     private const int AUTH_TIMEOUT_MINUTES = 1;
     private static readonly Uri ServerUri = new("http://127.0.0.1:5000");
+    private const string CallbackPath = "callback";
+    public const string RedirectUri = "http://127.0.0.1:5000/" + CallbackPath;
 
     private readonly Config _config;
     private readonly IPluginLog _pluginLog;
@@ -25,10 +27,6 @@ public class SpotifyAuthenticator : IDisposable
         _pluginLog = pluginLog;
     }
 
-    /// <summary>
-    /// Starts the OAuth PKCE authentication flow with Spotify.
-    /// Opens a browser for user login and waits for callback.
-    /// </summary>
     public async Task<bool> AuthenticateAsync()
     {
         if (string.IsNullOrWhiteSpace(_config.SpotifyClientId))
@@ -40,7 +38,7 @@ public class SpotifyAuthenticator : IDisposable
         try
         {
             _authServer?.Dispose();
-            _authServer = new PKCECallbackActivator(ServerUri, "callback");
+            _authServer = new PKCECallbackActivator(ServerUri, CallbackPath);
 
             await _authServer.Start().ConfigureAwait(false);
 
@@ -73,9 +71,12 @@ public class SpotifyAuthenticator : IDisposable
                 new PKCETokenRequest(_config.SpotifyClientId, code, _authServer.RedirectUri, verifier)
             ).ConfigureAwait(false);
 
-            _config.SpotifyRefreshToken = tokenResponse.RefreshToken;
-            _config.LastSpotifyAuthTime = DateTime.Now;
-            _config.Save();
+            _config.WithLock(() =>
+            {
+                _config.SpotifyRefreshToken = tokenResponse.RefreshToken;
+                _config.LastSpotifyAuthTime = DateTime.Now;
+                _config.Save();
+            });
 
             _pluginLog.Information("Successfully authenticated with Spotify!");
             return true;

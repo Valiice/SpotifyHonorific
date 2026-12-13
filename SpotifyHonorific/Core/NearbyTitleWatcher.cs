@@ -19,6 +19,8 @@ public sealed class NearbyTitleWatcher
 {
     private const double TickIntervalSeconds = 3.0;
     private const int SlotsPerFrame = 25;
+    // Players only ever occupy the character manager's slots; the rest of the table holds client-side objects.
+    private const int CharacterSlots = 200;
 
     private readonly IObjectTable _objectTable;
     private readonly IHonorificTitleReader _titleReader;
@@ -36,6 +38,7 @@ public sealed class NearbyTitleWatcher
     private int _tracePassFrames;
     private int _tracePassPlayers;
     private int _tracePassTitles;
+    private (int Players, int Titles, int History) _tracedPassCounts = (-1, -1, -1);
 
     public NearbyTitleWatcher(IObjectTable objectTable, IHonorificTitleReader titleReader, RecentTitleCache recentTitleCache)
     {
@@ -46,13 +49,17 @@ public sealed class NearbyTitleWatcher
 
     public IReadOnlyList<NearbyPlayerEntry> History => _history.Entries;
 
+    public int CompletedPasses { get; private set; }
+
     internal RecentTitleCache RecentTitleCache => _recentTitleCache;
+
+    internal IHonorificTitleReader TitleReader => _titleReader;
 
     public void Update(double deltaSeconds)
     {
+        _timer += deltaSeconds;
         if (_cursor == 0)
         {
-            _timer += deltaSeconds;
             if (_timer < TickIntervalSeconds) return;
             _timer = 0;
             // Index 0 is always the local player (see Updater.cs character index 0
@@ -64,7 +71,7 @@ public sealed class NearbyTitleWatcher
         }
 
         var sliceStart = Stopwatch.GetTimestamp();
-        var length = _objectTable.Length;
+        var length = Math.Min(_objectTable.Length, CharacterSlots);
         var end = Math.Min(_cursor + SlotsPerFrame, length);
         for (var i = _cursor; i < end; i++)
         {
@@ -77,16 +84,21 @@ public sealed class NearbyTitleWatcher
             if (!_titleReader.TryGetTitle(i, out var title)) continue;
 
             _tracePassTitles++;
-            var cleaned = TitleTextCleaner.Clean(title);
             var changed = _history.Upsert(characterName, title, _passStartedAt);
+            var entry = _history.Find(characterName)!;
+            var cleaned = entry.CleanedTitle;
             _recentTitleCache.Record(characterName, cleaned, _passStartedAt);
+            if (changed) entry.LastSong = _recentTitleCache.DescribeSong(characterName, _passStartedAt) ?? entry.LastSong;
             if (changed && Diagnostics.Enabled) TraceTitle(characterName, title, cleaned);
         }
 
         _tracePassCpuTicks += Stopwatch.GetTimestamp() - sliceStart;
         _tracePassFrames++;
         _cursor = end >= length ? 0 : end;
-        if (_cursor == 0 && Diagnostics.Enabled) TracePassEnd(length);
+        if (_cursor != 0) return;
+
+        CompletedPasses++;
+        if (Diagnostics.Enabled) TracePassEnd(length);
     }
 
     private void StartPassTrace()
@@ -120,6 +132,10 @@ public sealed class NearbyTitleWatcher
                 $"nearby gone: player='{entry.CharacterName}' lastTitle='{entry.RawTitle}' " +
                 $"stillInObjectTable={_tracePresentPlayers.Contains(entry.CharacterName)} staysInHistory=True");
         }
+
+        var counts = (_tracePassPlayers, _tracePassTitles, _history.Entries.Count);
+        if (counts == _tracedPassCounts) return;
+        _tracedPassCounts = counts;
 
         var wallMs = Stopwatch.GetElapsedTime(_tracePassStartTimestamp).TotalMilliseconds;
         var cpuMs = _tracePassCpuTicks * 1000.0 / Stopwatch.Frequency;

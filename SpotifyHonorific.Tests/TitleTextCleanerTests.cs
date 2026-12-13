@@ -41,4 +41,14 @@ public class TitleTextCleanerTests
     {
         TitleTextCleaner.Clean("♪★♡«»").Should().Be("");
     }
+
+    [Theory]
+    [InlineData("02:56 / 04:04", "")]
+    [InlineData("♪ Numb 1:23 ♪", "Numb")]
+    [InlineData("♪505♪", "505")]
+    [InlineData("Requiem, K. 626: Offertory", "Requiem, K. 626 Offertory")]
+    public void Clean_PlaybackTimers_AreRemovedButNumbersStay(string raw, string expected)
+    {
+        TitleTextCleaner.Clean(raw).Should().Be(expected);
+    }
 }

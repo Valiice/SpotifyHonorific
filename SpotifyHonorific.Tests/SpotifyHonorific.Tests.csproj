@@ -37,7 +37,8 @@
 
   <ItemGroup>
     <Reference Include="Dalamud">
-      <HintPath>$(AppData)\XIVLauncher\addon\Hooks\dev\Dalamud.dll</HintPath>
+      <HintPath Condition="'$(DALAMUD_HOME)' != ''">$(DALAMUD_HOME)\Dalamud.dll</HintPath>
+      <HintPath Condition="'$(DALAMUD_HOME)' == ''">$(AppData)\XIVLauncher\addon\Hooks\dev\Dalamud.dll</HintPath>
       <Private>true</Private>
     </Reference>
   </ItemGroup>

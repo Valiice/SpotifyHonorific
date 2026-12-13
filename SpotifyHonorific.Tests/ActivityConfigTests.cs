@@ -15,7 +15,6 @@ public class ActivityConfigTests
 
         // Assert
         config.Name.Should().BeEmpty();
-        config.TypeName.Should().BeEmpty();
         config.FilterTemplate.Should().BeEmpty();
         config.TitleTemplate.Should().BeEmpty();
         config.IsPrefix.Should().BeFalse();
@@ -30,7 +29,6 @@ public class ActivityConfigTests
         var original = new ActivityConfig
         {
             Name = "Test Config",
-            TypeName = "Spotify",
             FilterTemplate = "{{ true }}",
             TitleTemplate = "♪ {{ Activity.Name }} ♪",
             IsPrefix = true,
@@ -44,7 +42,6 @@ public class ActivityConfigTests
         // Assert
         clone.Should().NotBeSameAs(original);
         clone.Name.Should().Be(original.Name);
-        clone.TypeName.Should().Be(original.TypeName);
         clone.FilterTemplate.Should().Be(original.FilterTemplate);
         clone.TitleTemplate.Should().Be(original.TitleTemplate);
         clone.IsPrefix.Should().Be(original.IsPrefix);
@@ -95,7 +92,6 @@ public class ActivityConfigTests
         // Assert
         var spotifyConfig = defaults.FirstOrDefault(c => c.Name.Contains("Spotify"));
         spotifyConfig.Should().NotBeNull();
-        spotifyConfig!.TypeName.Should().Be("Spotify");
         spotifyConfig.TitleTemplate.Should().NotBeEmpty();
         spotifyConfig.FilterTemplate.Should().NotBeEmpty();
     }
@@ -132,23 +128,6 @@ public class ActivityConfigTests
     }
 
     [Fact]
-    public void ActivityConfig_ColorAndGlow_ShouldAcceptValidVectors()
-    {
-        // Arrange
-        var config = new ActivityConfig();
-        var testColor = new Vector3(0.5f, 0.7f, 0.9f);
-        var testGlow = new Vector3(1.0f, 1.0f, 1.0f);
-
-        // Act
-        config.Color = testColor;
-        config.Glow = testGlow;
-
-        // Assert
-        config.Color.Should().Be(testColor);
-        config.Glow.Should().Be(testGlow);
-    }
-
-    [Fact]
     public void TryImportFromJson_LegacyRainbowMode_BecomesPrideRainbowGradient()
     {
         ActivityConfig.TryImportFromJson("""{"RainbowMode":true,"GradientColourSet":null}""", out var config, out _);
@@ -165,37 +144,6 @@ public class ActivityConfigTests
 
         config!.GradientColourSet.Should().Be(3);
         config.GradientAnimationStyle.Should().Be(GradientAnimationStyle.Pulse);
-    }
-
-    [Fact]
-    public void ActivityConfig_IsPrefix_ShouldToggle()
-    {
-        // Arrange
-        var config = new ActivityConfig { IsPrefix = false };
-
-        // Act
-        config.IsPrefix = true;
-
-        // Assert
-        config.IsPrefix.Should().BeTrue();
-    }
-
-    [Theory]
-    [InlineData("")]
-    [InlineData("Simple Name")]
-    [InlineData("Complex Name With Spaces")]
-    [InlineData("Name_With_Underscores")]
-    [InlineData("123 Numbers")]
-    public void ActivityConfig_Name_ShouldAcceptVariousStrings(string name)
-    {
-        // Arrange
-        var config = new ActivityConfig();
-
-        // Act
-        config.Name = name;
-
-        // Assert
-        config.Name.Should().Be(name);
     }
 
     [Fact]
@@ -220,19 +168,5 @@ public class ActivityConfigTests
         clone.GradientColourSet.Should().Be(2);
         clone.GradientAnimationStyle.Should().Be(GradientAnimationStyle.Wave);
         clone.Color3.Should().Be(new Vector3(1f, 0f, 1f));
-    }
-
-    [Fact]
-    public void ActivityConfig_TwoColorGradient_ShouldAcceptNegativeOne()
-    {
-        var config = new ActivityConfig
-        {
-            GradientColourSet = -1,
-            Glow = new Vector3(0.8f, 0.35f, 0.82f),
-            Color3 = new Vector3(1f, 0.84f, 0f),
-            GradientAnimationStyle = GradientAnimationStyle.Pulse
-        };
-        config.GradientColourSet.Should().Be(-1);
-        config.GradientAnimationStyle.Should().Be(GradientAnimationStyle.Pulse);
     }
 }

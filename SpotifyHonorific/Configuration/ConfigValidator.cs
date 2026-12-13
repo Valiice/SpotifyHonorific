@@ -75,7 +75,7 @@ public static class ConfigValidator
         var hasTruncate = config.TitleTemplate.Contains("truncate", System.StringComparison.OrdinalIgnoreCase);
         if (!hasTruncate && config.TitleTemplate.Length > 100)
         {
-            errors.Add($"{prefix}: Title template is very long ({config.TitleTemplate.Length} chars) and doesn't use 'truncate' filter. Rendered output may exceed 32 character limit.");
+            errors.Add($"{prefix}: Title template is very long ({config.TitleTemplate.Length} chars) and doesn't use the 'truncate' filter. A title over 32 characters is cut short at the end.");
         }
     }
 

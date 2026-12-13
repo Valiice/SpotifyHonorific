@@ -219,3 +219,141 @@ public class TitleRenderingServiceProgressMsTests
         activity["ProgressMs"].Should().Be(0);
     }
 }
+
+public class TitleRenderingServiceSuffixStrippingTests
+{
+    private const string TEMPLATE = """
+        {{-
+        title = Activity.Name | regex.replace " +[-(].*$" ""
+        artist = Activity.Artists[0].Name
+        full_string = title + " - " + artist
+
+        output_string = full_string
+        if (full_string | string.size) > 30
+          output_string = (Context.SecsElapsed % 15) < 10 ? title : artist
+        end
+        -}}
+        ♪{{ output_string | string.truncate 30 }}♪
+        """;
+
+    private readonly TitleRenderingService _service = new(
+        new TemplateCache(Substitute.For<IPluginLog>()), Substitute.For<IPluginLog>(), Substitute.For<IChatGui>());
+
+    [Theory]
+    [InlineData("(Don't Fear) The Reaper", "Blue Öyster Cult", 0, "♪(Don't Fear) The Reaper♪")]
+    [InlineData("(Don't Fear) The Reaper", "Blue Öyster Cult", 12, "♪Blue Öyster Cult♪")]
+    [InlineData("Hello (feat. Someone)", "Adele", 0, "♪Hello - Adele♪")]
+    [InlineData("Sexy Bitch (feat. Akon)", "David Guetta", 0, "♪Sexy Bitch - David Guetta♪")]
+    [InlineData("Hello - 2011 Remaster", "Adele", 0, "♪Hello - Adele♪")]
+    [InlineData("Anti-Hero", "Taylor Swift", 0, "♪Anti-Hero - Taylor Swift♪")]
+    public void RenderTitle_StripsOnlyTrailingSuffixes(string name, string artist, double secsElapsed, string expected)
+    {
+        var track = new FullTrack { Id = "track1", Name = name, Artists = [new SimpleArtist { Name = artist }] };
+        var config = new ActivityConfig { TitleTemplate = TEMPLATE };
+
+        var title = _service.RenderTitle(config, track, new UpdaterContext { SecsElapsed = secsElapsed });
+
+        title.Should().Be(expected);
+    }
+}
+
+public class TitleRenderingServiceRenderReuseTests
+{
+    private readonly IChatGui _chatGui = Substitute.For<IChatGui>();
+    private readonly TitleRenderingService _service;
+
+    public TitleRenderingServiceRenderReuseTests()
+    {
+        _service = new TitleRenderingService(new TemplateCache(Substitute.For<IPluginLog>()), Substitute.For<IPluginLog>(), _chatGui);
+    }
+
+    private static FullTrack MakeTrack(string name = "Song") => new()
+    {
+        Id = "track1",
+        Name = name,
+        DurationMs = 210_000,
+        Artists = [new SimpleArtist { Name = "Artist" }],
+        Album = new SimpleAlbum { Name = "Album" },
+    };
+
+    private static UpdaterContext StartedAgo(double seconds)
+        => new() { TrackStartedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(seconds) };
+
+    private string? Render(string template, FullTrack track, UpdaterContext context)
+        => _service.RenderTitle(new ActivityConfig { TitleTemplate = template }, track, context);
+
+    [Fact]
+    public void ExistingActivityMembers_StillRender()
+    {
+        var title = Render(
+            "{{ Activity.Name }}|{{ Activity.Artists[0].Name }}|{{ Activity.Album.Name }}|{{ Activity.DurationMs }}",
+            MakeTrack(), StartedAgo(5));
+
+        title.Should().Be("Song|Artist|Album|210000");
+    }
+
+    [Fact]
+    public void ReadmeClockExample_PadsSeconds()
+    {
+        var title = Render("{{ Activity.ProgressMs // 60000 }}:{{ Activity.ProgressMs // 1000 % 60 | math.format \"00\" }}", MakeTrack(), StartedAgo(65.5));
+
+        title.Should().Be("1:05");
+    }
+
+    [Fact]
+    public void SameTrack_KeepsAdvancingProgressBetweenRenders()
+    {
+        var track = MakeTrack();
+        var context = StartedAgo(5);
+
+        var first = int.Parse(Render("{{ Activity.ProgressMs // 1000 }}", track, context)!);
+        context.TrackStartedAt -= TimeSpan.FromSeconds(10);
+        var second = int.Parse(Render("{{ Activity.ProgressMs // 1000 }}", track, context)!);
+
+        second.Should().Be(first + 10);
+    }
+
+    [Fact]
+    public void NewTrack_RendersItsOwnMembers()
+    {
+        Render("{{ Activity.Name }}", MakeTrack("First"), StartedAgo(1));
+
+        Render("{{ Activity.Name }}", MakeTrack("Second"), StartedAgo(1)).Should().Be("Second");
+    }
+
+    [Fact]
+    public void BrokenTemplate_PrintsItsErrorOnce()
+    {
+        var track = MakeTrack();
+
+        for (var i = 0; i < 5; i++)
+        {
+            Render("{{ if }}", track, StartedAgo(1)).Should().BeNull();
+        }
+
+        _chatGui.Received(1).PrintError(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<ushort?>());
+    }
+
+    [Fact]
+    public void SameTypoAfterAFix_IsReportedAgain()
+    {
+        var track = MakeTrack();
+
+        Render("{{ if }}", track, StartedAgo(1));
+        Render("{{ Activity.Name }}", track, StartedAgo(1));
+        Render("{{ if }}", track, StartedAgo(1));
+
+        _chatGui.Received(2).PrintError(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<ushort?>());
+    }
+
+    [Fact]
+    public void TemplateAssignments_DoNotCarryIntoTheNextRender()
+    {
+        var track = MakeTrack();
+        const string template = "{{ Activity.Name = Activity.Name + \"!\" }}{{ Activity.Name }}";
+
+        Render(template, track, StartedAgo(1));
+
+        Render(template, track, StartedAgo(1)).Should().Be("Song!");
+    }
+}

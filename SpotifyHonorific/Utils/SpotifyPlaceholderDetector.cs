@@ -15,9 +15,8 @@ public static class SpotifyPlaceholderDetector
     public static bool IsPlaceholder(string cleanedTitle) =>
         string.Equals(cleanedTitle.Trim(), PlaceholderText, StringComparison.OrdinalIgnoreCase);
 
-    // A phase with no searchable song info: the placeholder, or letterless
-    // text like a playback timer ("02:56 / 04:04" cleans to "0256 0404").
-    // Searching Spotify for bare digits matches essentially random songs.
+    // A phase with no searchable song info: the placeholder, or nothing left after cleaning (timers are stripped there).
+    // Digits alone still count, since track names like "505" or "1999" are real.
     public static bool IsNoInfoPhase(string cleanedTitle) =>
-        IsPlaceholder(cleanedTitle) || !cleanedTitle.Any(char.IsLetter);
+        IsPlaceholder(cleanedTitle) || !cleanedTitle.Any(char.IsLetterOrDigit);
 }

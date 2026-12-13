@@ -1,5 +1,6 @@
 using FluentAssertions;
 using SpotifyHonorific.Core;
+using SpotifyHonorific.Utils;
 
 namespace SpotifyHonorific.Tests;
 
@@ -25,6 +26,49 @@ public class RecentTitleCacheTests
         cache.Record("Xm'zora Tia", "DECADANCE", BaseTime);
 
         cache.BuildSearchQuery("Xm'zora Tia", BaseTime).Should().Be("DECADANCE");
+    }
+
+    [Fact]
+    public void Record_NewTextAfterLongStaticTitle_StartsANewSong()
+    {
+        var cache = new RecentTitleCache();
+
+        for (var seconds = 0; seconds <= 84; seconds += 3)
+        {
+            cache.Record("Autumn Tears", "Dead Boy Faceless 1-7", BaseTime.AddSeconds(seconds));
+        }
+        cache.Record("Autumn Tears", "Catch Em Fore They Slice", BaseTime.AddSeconds(87));
+
+        cache.BuildSearchQuery("Autumn Tears", BaseTime.AddSeconds(87)).Should().Be("Catch Em Fore They Slice");
+    }
+
+    [Fact]
+    public void Record_TwentySecondPhases_StillPairSongAndArtist()
+    {
+        var cache = new RecentTitleCache();
+
+        for (var seconds = 0; seconds <= 18; seconds += 3)
+        {
+            cache.Record("Long Phases", "Here All Night", BaseTime.AddSeconds(seconds));
+        }
+        cache.Record("Long Phases", "Demi Lovato", BaseTime.AddSeconds(21));
+
+        cache.BuildSearchQuery("Long Phases", BaseTime.AddSeconds(21)).Should().Be("Here All Night Demi Lovato");
+    }
+
+    [Fact]
+    public void Record_SongAfterLongStaticTitle_PairsOnceItCycles()
+    {
+        var cache = new RecentTitleCache();
+
+        for (var seconds = 0; seconds <= 84; seconds += 3)
+        {
+            cache.Record("Autumn Tears", "Dead Boy Faceless 1-7", BaseTime.AddSeconds(seconds));
+        }
+        cache.Record("Autumn Tears", "Catch Em Fore They Slice", BaseTime.AddSeconds(87));
+        cache.Record("Autumn Tears", "Faceless 1-7", BaseTime.AddSeconds(97));
+
+        cache.BuildSearchQuery("Autumn Tears", BaseTime.AddSeconds(97)).Should().Be("Catch Em Fore They Slice Faceless 1-7");
     }
 
     [Fact]
@@ -168,11 +212,9 @@ public class RecentTitleCacheTests
     [Fact]
     public void Record_PlaybackTimerJunk_NotRecorded()
     {
-        // "02:56 / 04:04" cleans to "0256 0404"; caching it produced garbage
-        // search queries that matched essentially random songs.
         var cache = new RecentTitleCache();
 
-        cache.Record("Maki Shimada", "0256 0404", BaseTime);
+        cache.Record("Maki Shimada", TitleTextCleaner.Clean("02:56 / 04:04"), BaseTime);
 
         cache.BuildSearchQuery("Maki Shimada", BaseTime).Should().BeNull();
     }
@@ -183,7 +225,7 @@ public class RecentTitleCacheTests
         var cache = new RecentTitleCache();
 
         cache.Record("Maki Shimada", "The Phoenix", BaseTime);
-        cache.Record("Maki Shimada", "0256 0404", BaseTime.AddSeconds(10));
+        cache.Record("Maki Shimada", TitleTextCleaner.Clean("02:56 / 04:04"), BaseTime.AddSeconds(10));
 
         cache.BuildSearchQuery("Maki Shimada", BaseTime.AddSeconds(10)).Should().Be("The Phoenix");
     }

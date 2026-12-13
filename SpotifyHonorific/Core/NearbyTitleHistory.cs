@@ -1,3 +1,4 @@
+using SpotifyHonorific.Utils;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -20,6 +21,7 @@ public sealed class NearbyTitleHistory
             var changed = existing.RawTitle != rawTitle;
             existing.RawTitle = rawTitle;
             existing.LastSeen = seenAt;
+            if (changed) existing.CleanedTitle = TitleTextCleaner.Clean(rawTitle);
             return changed;
         }
 
@@ -32,12 +34,15 @@ public sealed class NearbyTitleHistory
         {
             CharacterName = characterName,
             RawTitle = rawTitle,
-            LastSeen = seenAt
+            LastSeen = seenAt,
+            CleanedTitle = TitleTextCleaner.Clean(rawTitle),
         };
         _entries.Add(entry);
         _byName.Add(characterName, entry);
         return true;
     }
+
+    public NearbyPlayerEntry? Find(string characterName) => _byName.GetValueOrDefault(characterName);
 
     private void EvictOldest()
     {

@@ -4,14 +4,13 @@ using Dalamud.Interface.Windowing;
 using Dalamud.Utility;
 using SpotifyHonorific.Activities;
 using SpotifyHonorific.Authentication;
+using SpotifyHonorific.Configuration;
 using SpotifyHonorific.Core;
 using SpotifyHonorific.Gradient;
 using SpotifyHonorific.Updaters;
 using SpotifyHonorific.Utils;
 using Dalamud.Bindings.ImGui;
 using System.Numerics;
-using Scriban;
-using Scriban.Helpers;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -28,22 +27,35 @@ public class ConfigWindow : Window
     private const float VariablesTableHeight = 200;
     private const float GradientComboWidth = 160;
     private const float AnimationComboWidth = 100;
-    private const float TabSlideSpeed = 18;
     private const double ValidationRefreshSeconds = 0.5;
-    private const string BlankTabName = "(Blank)";
+    private const string SpotifyDashboardUrl = "https://developer.spotify.com/dashboard";
 
-    private const string CloseHint = "Hide. /spotifyhonorific config brings it back.";
+    private const string CloseHint = "Hide. /spotifyhonorific brings it back.";
     private const string SetupInstructions =
         "Instructions:\n" +
-        "1. Go to the Spotify Developer Dashboard (developer.spotify.com/dashboard).\n" +
-        "2. Create a new App.\n" +
-        "3. Note the Client ID and paste it here.\n" +
-        "4. In your Spotify App settings, click 'Edit Settings'.\n" +
-        "5. Add 'http://127.0.0.1:5000/callback' to your Redirect URIs.\n" +
-        "6. Click the 'Add' button, then click the 'Save' button at the bottom.\n" +
-        "7. Click the 'Authenticate with Spotify' button (here) to log in.";
+        "1. Open the Spotify Developer Dashboard (button above).\n" +
+        "2. Create a new App and tick Web API.\n" +
+        "3. Copy the redirect URI (button above) into the app's Redirect URIs, click Add, then Save.\n" +
+        "4. Paste the app's Client ID here.\n" +
+        "5. Click 'Authenticate with Spotify' to log in.";
+    private const string AuthFailedMessage =
+        "Login did not finish. Check that the Client ID is right and that the redirect URI is saved in your Spotify app, then try again.";
 
     private static readonly string Title = "Spotify Honorific".ToUpperInvariant();
+
+    private static readonly (string Name, string Kind)[] TemplateVariables =
+    [
+        ("Activity.Name", "text"),
+        ("Activity.Artists", "list of artists"),
+        ("Activity.Artists[0].Name", "text"),
+        ("Activity.Album.Name", "text"),
+        ("Activity.DurationMs", "number (milliseconds)"),
+        ("Activity.ProgressMs", "number (milliseconds)"),
+        ("Context.SecsElapsed", "number (seconds)"),
+    ];
+
+    private static readonly GradientAnimationStyle[] AnimationStyles = [GradientAnimationStyle.Wave, GradientAnimationStyle.Pulse, GradientAnimationStyle.Static];
+    private static readonly string[] AnimationStyleNames = ["Wave", "Pulse", "Static"];
 
     private Config Config { get; init; }
     private ImGuiHelper ImGuiHelper { get; init; }
@@ -61,27 +73,20 @@ public class ConfigWindow : Window
     private int _cachedConfigCount;
     private bool _confirmDeleteAll;
     private readonly TemplatePreview _templatePreview = new();
+    private readonly ConfigTabStrip _tabStrip = new();
     private List<string> _validationErrors = [];
     private int _validatedRevision = -1;
     private double _validatedAt;
     private int _issueCount;
     private string _issueLabel = string.Empty;
     private float _belowTitleInputHeight;
-    private readonly Dictionary<ActivityConfig, float> _tabX = [];
-    private ActivityConfig? _selectedConfig;
-    private ActivityConfig? _draggedConfig;
-    private float _dragGrabOffset;
     private bool _pendingSave;
     private bool _authInProgress;
+    private bool _authFailed;
     private string _nerdStatsCache = string.Empty;
     private DateTime _nerdStatsBuiltAt = DateTime.MinValue;
 
     private const string RecreateText = "Recreate Defaults";
-    private static readonly (string Name, string Type)[] ContextVariables = Array.ConvertAll(
-        typeof(UpdaterContext).GetProperties(),
-        property => ($"Context.{property.Name}", property.PropertyType.ScriptPrettyName()));
-    private static readonly GradientAnimationStyle[] AnimationStyles = [GradientAnimationStyle.Wave, GradientAnimationStyle.Pulse, GradientAnimationStyle.Static];
-    private static readonly string[] AnimationStyleNames = ["Wave", "Pulse", "Static"];
 
     public ConfigWindow(Config config, ImGuiHelper imGuiHelper, Updater updater, SpotifyAuthenticator spotifyAuthenticator, SpotifyPollingService spotifyPollingService, PlaybackState playbackState, NearbyListeningView nearbyListeningView) : base("Spotify Activity Honorific Config##configWindow", Theme.PanelFlags)
     {
@@ -132,8 +137,7 @@ public class ConfigWindow : Window
         if (_pendingSave && !ImGui.IsAnyItemActive())
         {
             SaveIfPending();
-        }
-    }
+        }    }
 
     private void DrawMainTabs(bool showAccount)
     {
@@ -170,89 +174,105 @@ public class ConfigWindow : Window
         }
     }
 
-    private void DrawPersistentHeader()
+    private static bool DrawToggle(string label, ref bool value, string tooltip)
     {
-        var enabled = Config.Enabled;
-        if (ImGui.Checkbox("Enabled##enabled", ref enabled))
-        {
-            Config.Enabled = enabled;
-            Config.Save();
-        }
+        var changed = ImGui.Checkbox(label, ref value);
         ImGui.SameLine();
         ImGui.TextDisabled("(?)");
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip("Toggles the plugin on or off. When off, no Spotify polling is performed\nand no title updates are sent to Honorific.");
+            ImGui.SetTooltip(tooltip);
+        }
+        return changed;
+    }
+
+    private void DrawPersistentHeader()
+    {
+        var enabled = Config.Enabled;
+        if (DrawToggle("Enabled##enabled", ref enabled, "Toggles the plugin on or off. When off, no Spotify polling is performed\nand no title updates are sent to Honorific."))
+        {
+            Config.Enabled = enabled;
+            Config.Save();
+            Updater.RequestActivityRefresh();
         }
 
+        DrawStatusPills();
+    }
+
+    private void DrawStatusPills()
+    {
+        if (Updater.HonorificMissing)
+        {
+            ImGui.SameLine();
+            Theme.Pill("Honorific missing", Theme.Red, "Honorific is not installed or not enabled, so your title cannot be shown.\nInstall Honorific (by Caraxi) from the Dalamud plugin installer.");
+        }
+
+        if (Updater.IsPausedForDuty)
+        {
+            ImGui.SameLine();
+            Theme.Pill("paused in duty", Theme.Muted, "Your title comes back when you leave the duty.");
+        }
+
+        var lastError = SpotifyPollingService.LastError;
+        if (Config.Enabled && lastError != null)
+        {
+            ImGui.SameLine();
+            Theme.Pill("Spotify problem", Theme.Amber, lastError);
+        }
     }
 
     private void DrawAccountTab()
     {
         DrawSpotifySetup();
         ImGui.Spacing();
+
+        var pauseInDuties = Config.PauseInDuties;
+        if (DrawToggle("Hide title in duties##pauseInDuties", ref pauseInDuties, "Removes your song title while you are in a duty and stops checking Spotify until you leave."))
+        {
+            Config.PauseInDuties = pauseInDuties;
+            Config.Save();
+            Updater.RequestActivityRefresh();
+        }
+
+        ImGui.Spacing();
         var enableNotifications = Config.EnableNotifications;
-        if (ImGui.Checkbox("Notifications##notifications", ref enableNotifications))
+        if (DrawToggle("Notifications##notifications", ref enableNotifications, "Shows a periodic warning notification when the plugin is enabled\nbut Spotify is not authenticated."))
         {
             Config.EnableNotifications = enableNotifications;
             Config.Save();
         }
-        ImGui.SameLine();
-        ImGui.TextDisabled("(?)");
-        if (ImGui.IsItemHovered())
-        {
-            ImGui.SetTooltip("Shows a periodic warning notification when the plugin is enabled\nbut Spotify is not authenticated.");
-        }
 
         ImGui.Spacing();
         var enableDebugLogging = Config.EnableDebugLogging;
-        if (ImGui.Checkbox("Debug Logging##debugLogging", ref enableDebugLogging))
+        if (DrawToggle("Debug Logging##debugLogging", ref enableDebugLogging, "Prints detailed status information to the FFXIV plugin log (open with /xllog).\nThis is very spammy and should be kept off unless you are debugging."))
         {
             Config.EnableDebugLogging = enableDebugLogging;
             Config.Save();
         }
-        ImGui.SameLine();
-        ImGui.TextDisabled("(?)");
-        if (ImGui.IsItemHovered())
-        {
-            ImGui.SetTooltip("Prints detailed status information to the FFXIV plugin log (open with /xllog).\nThis is very spammy and should be kept off unless you are debugging.");
-        }
 
         ImGui.Spacing();
         var debugTrace = Config.DebugTrace;
-        if (ImGui.Checkbox("Debug trace##debugTrace", ref debugTrace))
+        if (DrawToggle("Debug trace##debugTrace", ref debugTrace, "Records what the plugin sees and decides, for troubleshooting.\nThe file stays on this computer and contains nearby players' names and titles."))
         {
             Config.DebugTrace = Diagnostics.Enabled = debugTrace;
             Config.Save();
             Diagnostics.Event("trace enabled");
         }
-        if (ImGui.IsItemHovered())
-        {
-            ImGui.SetTooltip("Records what the plugin sees and decides, for troubleshooting.\nThe file stays on this computer and contains nearby players' names and titles.");
-        }
 
         ImGui.Spacing();
         var isSupporter = Config.IsHonorificSupporter;
-        if (ImGui.Checkbox("Supporter##supporter", ref isSupporter))
+        if (DrawToggle("Supporter##supporter", ref isSupporter, "Tick this if you support Honorific on Ko-fi.\nUnlocks gradient glow styles (supporter-only feature in Honorific)."))
         {
             Config.IsHonorificSupporter = isSupporter;
             Config.Save();
         }
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Tick this if you support Honorific on Ko-fi.\nUnlocks gradient glow styles (supporter-only feature in Honorific).");
 
         ImGui.Spacing();
         var rateLimitProtection = Config.RateLimitProtection;
-        if (ImGui.Checkbox("Rate limit protection##rateLimitProtection", ref rateLimitProtection))
+        if (DrawToggle("Rate limit protection##rateLimitProtection", ref rateLimitProtection, "Checks Spotify less often to avoid Spotify's rate limits.\nTitle updates may lag a few seconds behind track changes.\nTurns itself on automatically if Spotify rate limits you.\nRecommended if you listen to music all day."))
         {
             Config.RateLimitProtection = rateLimitProtection;
             Config.Save();
-        }
-        ImGui.SameLine();
-        ImGui.TextDisabled("(?)");
-        if (ImGui.IsItemHovered())
-        {
-            ImGui.SetTooltip("Checks Spotify less often to avoid Spotify's rate limits.\nTitle updates may lag a few seconds behind track changes.\nTurns itself on automatically if Spotify rate limits you.\nRecommended if you listen to music all day.");
         }
 
         ImGui.Spacing();
@@ -315,7 +335,7 @@ public class ConfigWindow : Window
         var now = ImGui.GetTime();
         if (Config.Revision != _validatedRevision || (_pendingSave && now - _validatedAt >= ValidationRefreshSeconds))
         {
-            Config.Validate(out _validationErrors);
+            ConfigValidator.Validate(Config, out _validationErrors);
             _validatedRevision = Config.Revision;
             _validatedAt = now;
         }
@@ -382,9 +402,23 @@ public class ConfigWindow : Window
     {
         ImGui.TextColored(Theme.Muted, "SPOTIFY SETUP");
 
+        if (ImGui.Button("Open Spotify Dashboard"))
+        {
+            Util.OpenLink(SpotifyDashboardUrl);
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("Copy redirect URI"))
+        {
+            ImGui.SetClipboardText(SpotifyAuthenticator.RedirectUri);
+        }
+        if (ImGui.IsItemHovered())
+        {
+            ImGui.SetTooltip($"{SpotifyAuthenticator.RedirectUri}\nAdd this exactly to your Spotify app's Redirect URIs.");
+        }
+
         if (ImGui.InputText("Spotify Client ID", ref _spotifyClientIdBuffer, SPOTIFY_CLIENT_ID_MAX_LENGTH))
         {
-            Config.SpotifyClientId = _spotifyClientIdBuffer;
+            Config.SpotifyClientId = _spotifyClientIdBuffer.Trim();
             _pendingSave = true;
         }
         if (ImGui.IsItemDeactivatedAfterEdit())
@@ -396,14 +430,26 @@ public class ConfigWindow : Window
 
         ImGui.SameLine();
         DrawAuthenticationState();
+
+        if (_authFailed)
+        {
+            ImGuiHelper.TextWarning(AuthFailedMessage);
+        }
     }
 
     private void DrawAuthenticateButton()
     {
-        using var disabled = ImRaii.Disabled(_authInProgress);
-        if (ImGui.Button("Authenticate with Spotify") && !Config.SpotifyClientId.IsNullOrWhitespace())
+        var hasClientId = !Config.SpotifyClientId.IsNullOrWhitespace();
+        using (ImRaii.Disabled(_authInProgress || !hasClientId))
         {
-            _ = StartSpotifyAuth();
+            if (ImGui.Button(_authInProgress ? "Waiting for browser login...###authenticate" : "Authenticate with Spotify###authenticate"))
+            {
+                _ = StartSpotifyAuth();
+            }
+        }
+        if (!hasClientId && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        {
+            ImGui.SetTooltip("Paste your Client ID first.");
         }
     }
 
@@ -429,9 +475,9 @@ public class ConfigWindow : Window
     {
         var spacing = ImGui.GetStyle().ItemSpacing.X;
         var deleteWidth = _confirmDeleteAll
-            ? ButtonWidth("Confirm delete all?") + spacing + ButtonWidth("Cancel")
-            : ButtonWidth("Delete All");
-        var recreatePos = ImGui.GetContentRegionMax().X - ButtonWidth(RecreateText) - spacing - deleteWidth;
+            ? ImGuiHelper.ButtonWidth("Confirm delete all?") + spacing + ImGuiHelper.ButtonWidth("Cancel")
+            : ImGuiHelper.ButtonWidth("Delete All");
+        var recreatePos = ImGui.GetContentRegionMax().X - ImGuiHelper.ButtonWidth(RecreateText) - spacing - deleteWidth;
 
         if (ImGui.Button("New##activityConfigsNew"))
         {
@@ -446,7 +492,7 @@ public class ConfigWindow : Window
                 Config.ActiveConfigId = newConfig.Id;
             }
 
-            _selectedConfig = newConfig;
+            _tabStrip.Selected = newConfig;
 
             Config.Save();
         }
@@ -465,242 +511,58 @@ public class ConfigWindow : Window
 
             if (defaults.Count > 0)
             {
-                _selectedConfig = defaults[0];
+                _tabStrip.Selected = defaults[0];
             }
 
             Config.Save();
         }
 
         ImGui.SameLine();
-        if (_confirmDeleteAll)
-        {
-            using (ImRaii.PushColor(ImGuiCol.Text, Theme.Red))
-            {
-                if (ImGui.Button("Confirm delete all?##activityConfigsDeleteAllConfirm"))
-                {
-                    Config.ActivityConfigs.Clear();
-                    Config.ActiveConfigId = string.Empty;
-                    Config.Save();
-                    _confirmDeleteAll = false;
-                }
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("Cancel##activityConfigsDeleteAllCancel"))
-            {
-                _confirmDeleteAll = false;
-            }
-        }
-        else
-        {
-            using (ImRaii.PushColor(ImGuiCol.Text, Theme.Red))
-            {
-                if (ImGui.Button("Delete All##activityConfigsDeleteAll"))
-                {
-                    _confirmDeleteAll = true;
-                }
-            }
-        }
+        DrawDeleteAllButtons();
 
         if (Config.ActivityConfigs.Count == 0) return;
 
-        DrawConfigTabStrip();
+        if (_tabStrip.Draw(Config.ActivityConfigs))
+        {
+            _cachedConfigCount = -1;
+            _pendingSave = true;
+        }
         ImGui.Separator();
-        DrawSingleActivityTab(_selectedConfig!);
+        DrawSingleActivityTab(_tabStrip.Selected!);
     }
 
-    // ImGui's reorderable tabs snap, so this strip is hand-drawn: the held tab follows the mouse and the others slide aside.
-    private void DrawConfigTabStrip()
+    private void DrawDeleteAllButtons()
     {
-        var configs = Config.ActivityConfigs;
-        if (_selectedConfig == null || !configs.Contains(_selectedConfig)) _selectedConfig = configs[^1];
-        if (_tabX.Count > configs.Count) _tabX.Clear();
-        if (_draggedConfig != null && (!ImGui.IsMouseDown(ImGuiMouseButton.Left) || !configs.Contains(_draggedConfig))) _draggedConfig = null;
-
-        var origin = ImGui.GetCursorScreenPos();
-        var stripWidth = ImGui.GetContentRegionAvail().X;
-        var height = ImGui.GetFrameHeight();
-        var gap = ImGui.GetStyle().ItemInnerSpacing.X;
-        var ease = 1f - MathF.Exp(-TabSlideSpeed * ImGui.GetIO().DeltaTime);
-
-        Span<float> widths = stackalloc float[configs.Count];
-        for (var slot = 0; slot < widths.Length; slot++)
+        if (!_confirmDeleteAll)
         {
-            widths[slot] = TabWidth(configs[ListIndex(slot)]);
+            using var red = ImRaii.PushColor(ImGuiCol.Text, Theme.Red);
+            _confirmDeleteAll = ImGui.Button("Delete All##activityConfigsDeleteAll");
+            return;
         }
-        var shrunk = TabStripLayout.ShrinkToFit(widths, stripWidth, gap);
 
-        // A drag that starts while the tabs below are drawn takes effect next frame, so this frame keeps one consistent answer.
-        var dragged = _draggedConfig;
-        var draggedSlot = dragged == null ? TabStripLayout.NoSwap : ListIndex(configs.IndexOf(dragged));
-        var draggedX = 0f;
-        if (dragged != null)
+        using (ImRaii.PushColor(ImGuiCol.Text, Theme.Red))
         {
-            draggedX = Math.Clamp(ImGui.GetMousePos().X - _dragGrabOffset, origin.X, Math.Max(origin.X, origin.X + stripWidth - widths[draggedSlot]));
-            var targetSlot = TabStripLayout.SwapTarget(widths, draggedSlot, draggedX - origin.X, gap);
-            if (targetSlot != TabStripLayout.NoSwap)
+            if (ImGui.Button("Confirm delete all?##activityConfigsDeleteAllConfirm"))
             {
-                SwapTabs(draggedSlot, targetSlot, widths);
-                draggedSlot = targetSlot;
+                Config.ActivityConfigs.Clear();
+                Config.ActiveConfigId = string.Empty;
+                Config.Save();
+                _confirmDeleteAll = false;
             }
         }
-
-        var slotX = origin.X;
-        for (var slot = 0; slot < widths.Length; slot++)
+        ImGui.SameLine();
+        if (ImGui.Button("Cancel##activityConfigsDeleteAllCancel"))
         {
-            var config = configs[ListIndex(slot)];
-            if (config != dragged)
-            {
-                var x = _tabX.TryGetValue(config, out var current) ? current + ((slotX - current) * ease) : slotX;
-                _tabX[config] = x;
-                DrawConfigTab(config, new Vector2(x, origin.Y), new Vector2(widths[slot], height), shrunk);
-            }
-            slotX += widths[slot] + gap;
-        }
-
-        if (dragged != null)
-        {
-            _tabX[dragged] = draggedX;
-            DrawConfigTab(dragged, new Vector2(draggedX, origin.Y), new Vector2(widths[draggedSlot], height), shrunk);
-        }
-
-        ImGui.SetCursorScreenPos(origin);
-        ImGui.Dummy(new Vector2(stripWidth, height));
-    }
-
-    // Tabs show the config list back to front, newest on the left, so a slot and a list index mirror each other.
-    private int ListIndex(int slot) => Config.ActivityConfigs.Count - 1 - slot;
-
-    private void SwapTabs(int slotA, int slotB, Span<float> widths)
-    {
-        var configs = Config.ActivityConfigs;
-        var a = ListIndex(slotA);
-        var b = ListIndex(slotB);
-        (configs[a], configs[b]) = (configs[b], configs[a]);
-        (widths[slotA], widths[slotB]) = (widths[slotB], widths[slotA]);
-        _cachedConfigCount = -1;
-        _pendingSave = true;
-    }
-
-    private void DrawConfigTab(ActivityConfig config, Vector2 position, Vector2 size, bool shrunk)
-    {
-        using var id = ImRaii.PushId(config.GetHashCode());
-        ImGui.SetCursorScreenPos(position);
-        ImGui.InvisibleButton("configTab", size);
-
-        if (ImGui.IsItemActivated())
-        {
-            _selectedConfig = config;
-            _dragGrabOffset = ImGui.GetMousePos().X - position.X;
-        }
-        if (_draggedConfig == null && ImGui.IsItemActive() && ImGui.IsMouseDragging(ImGuiMouseButton.Left))
-        {
-            _draggedConfig = config;
-        }
-
-        var fill = config == _selectedConfig ? Theme.Pressed : ImGui.IsItemHovered() ? Theme.Hover : Vector4.Zero;
-        var draw = ImGui.GetWindowDrawList();
-        var style = ImGui.GetStyle();
-        if (config == _draggedConfig)
-        {
-            draw.AddRectFilled(position, position + size, ImGui.GetColorU32(Theme.Background with { W = 1f }), style.FrameRounding);
-        }
-        draw.AddRectFilled(position, position + size, ImGui.GetColorU32(fill), style.FrameRounding);
-        draw.PushClipRect(position, position + size - new Vector2(style.FramePadding.X, 0), true);
-        draw.AddText(position + style.FramePadding, ImGui.GetColorU32(ImGuiCol.Text), TabLabel(config));
-        draw.PopClipRect();
-
-        if (shrunk && _draggedConfig == null && ImGui.IsItemHovered())
-        {
-            ImGui.SetTooltip(TabLabel(config));
+            _confirmDeleteAll = false;
         }
     }
-
-    private static float ButtonWidth(string label) => ImGui.CalcTextSize(label).X + (ImGui.GetStyle().FramePadding.X * 2);
-
-    private static string TabLabel(ActivityConfig config) => string.IsNullOrWhiteSpace(config.Name) ? BlankTabName : config.Name;
-
-    private static float TabWidth(ActivityConfig config) => ButtonWidth(TabLabel(config));
 
     private void DrawSingleActivityTab(ActivityConfig activityConfig)
     {
         using var id = ImRaii.PushId(activityConfig.Id);
-        var name = activityConfig.Name;
+        using var indent = ImRaii.PushIndent(SectionIndent);
 
-        ImGui.Indent(SectionIndent * ImGuiHelpers.GlobalScale);
-
-        var buttonSpacing = ImGui.GetStyle().ItemSpacing.X;
-        var totalWidth = ButtonWidth("Export") + ButtonWidth("Import") + ButtonWidth("Delete") + (buttonSpacing * 2);
-
-        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - totalWidth - buttonSpacing);
-        if (ImGui.InputTextWithHint("###Name", "Name", ref name, MAX_INPUT_LENGTH))
-        {
-            activityConfig.Name = name;
-            _cachedConfigCount = -1;
-            _pendingSave = true;
-        }
-        if (ImGui.IsItemDeactivatedAfterEdit())
-        {
-            SaveIfPending();
-        }
-
-        ImGui.SameLine();
-
-        if (ImGui.Button("Export###Export"))
-        {
-            var json = activityConfig.ExportToJson();
-            ImGui.SetClipboardText(json);
-            Plugin.ChatGui.Print("✓ Config exported to clipboard!");
-        }
-        if (ImGui.IsItemHovered())
-        {
-            ImGui.SetTooltip("Copy this config as JSON to clipboard for sharing");
-        }
-
-        ImGui.SameLine();
-        if (ImGui.Button("Import###Import"))
-        {
-            var clipboardText = ImGui.GetClipboardText();
-            if (ActivityConfig.TryImportFromJson(clipboardText, out var importedConfig, out var error))
-            {
-                importedConfig!.Name = $"{importedConfig.Name} (Imported)";
-                activityConfig.Name = importedConfig.Name;
-                activityConfig.TypeName = importedConfig.TypeName;
-                activityConfig.FilterTemplate = importedConfig.FilterTemplate;
-                activityConfig.TitleTemplate = importedConfig.TitleTemplate;
-                activityConfig.IsPrefix = importedConfig.IsPrefix;
-                activityConfig.Color = importedConfig.Color;
-                activityConfig.Glow = importedConfig.Glow;
-                activityConfig.GradientColourSet = importedConfig.GradientColourSet;
-                activityConfig.GradientAnimationStyle = importedConfig.GradientAnimationStyle;
-                activityConfig.Color3 = importedConfig.Color3;
-                _cachedConfigCount = -1;
-                Config.Save();
-                Plugin.ChatGui.Print("✓ Config imported from clipboard!");
-            }
-            else
-            {
-                Plugin.ChatGui.PrintError($"✗ Import failed: {error}");
-            }
-        }
-        if (ImGui.IsItemHovered())
-        {
-            ImGui.SetTooltip("Import config from clipboard (paste JSON)");
-        }
-
-        ImGui.SameLine();
-        using (ImRaii.PushColor(ImGuiCol.Text, Theme.Red))
-        {
-            if (ImGui.Button("Delete###Delete"))
-            {
-                Config.ActivityConfigs.Remove(activityConfig);
-                _tabX.Remove(activityConfig);
-                if (Config.ActiveConfigId == activityConfig.Id && Config.ActivityConfigs.Count > 0)
-                {
-                    Config.ActiveConfigId = Config.ActivityConfigs[0].Id;
-                }
-                Config.Save();
-            }
-        }
+        if (DrawConfigActions(activityConfig)) return;
 
         DrawTemplateVariablesTable();
 
@@ -712,7 +574,7 @@ public class ConfigWindow : Window
         if (DrawTemplateInput("###FilterTemplate",
                              ref filterTemplate,
                              new(availableWidth, FilterInputHeight * ImGuiHelpers.GlobalScale),
-                             "Expects parsable boolean as output if provided\nSyntax reference available on https://github.com/scriban/scriban"))
+                             "Optional. When this renders false, no title is shown for the track.\nLeave empty or render true to always show it.\nExample: {{ Activity.Artists[0].Name != \"Rick Astley\" }}"))
         {
             activityConfig.FilterTemplate = filterTemplate;
             _pendingSave = true;
@@ -737,67 +599,108 @@ public class ConfigWindow : Window
             SaveIfPending();
         }
 
-        // The title editor takes whatever height is left, so it needs last frame's size of everything under it.
         var belowTitleInputStart = ImGui.GetCursorPosY();
         DrawTitleStyleSettings(activityConfig);
         ImGui.Spacing();
         _templatePreview.Draw(activityConfig, PlaybackState);
         _belowTitleInputHeight = ImGui.GetCursorPosY() - belowTitleInputStart;
-
-        ImGui.Unindent(SectionIndent * ImGuiHelpers.GlobalScale);
     }
 
-    internal static bool? EvaluateFilterTemplate(string filterTemplate, object track)
+    private bool DrawConfigActions(ActivityConfig activityConfig)
     {
-        if (string.IsNullOrWhiteSpace(filterTemplate))
-            return null;
+        var name = activityConfig.Name;
+        var buttonSpacing = ImGui.GetStyle().ItemSpacing.X;
+        var totalWidth = ImGuiHelper.ButtonWidth("Export") + ImGuiHelper.ButtonWidth("Import") + ImGuiHelper.ButtonWidth("Delete") + (buttonSpacing * 2);
 
-        try
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - totalWidth - buttonSpacing);
+        if (ImGui.InputTextWithHint("###Name", "Name", ref name, MAX_INPUT_LENGTH))
         {
-            var template = Template.Parse(filterTemplate);
-            if (template.HasErrors)
-                return false;
-
-            var result = template.Render(new { Activity = track }, member => member.Name).Trim();
-            return bool.TryParse(result, out var b) ? b : (bool?)false;
+            activityConfig.Name = name;
+            _cachedConfigCount = -1;
+            _pendingSave = true;
         }
-        catch
+        if (ImGui.IsItemDeactivatedAfterEdit())
         {
+            SaveIfPending();
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button("Export###Export"))
+        {
+            ImGui.SetClipboardText(activityConfig.ExportToJson());
+            Plugin.ChatGui.Print("✓ Config exported to clipboard!");
+        }
+        if (ImGui.IsItemHovered())
+        {
+            ImGui.SetTooltip("Copy this config as JSON to clipboard for sharing");
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button("Import###Import") && ImportOver(activityConfig))
+        {
+            return true;
+        }
+        if (ImGui.IsItemHovered())
+        {
+            ImGui.SetTooltip("Replace this config with one from the clipboard (paste JSON)");
+        }
+
+        ImGui.SameLine();
+        using (ImRaii.PushColor(ImGuiCol.Text, Theme.Red))
+        {
+            if (ImGui.Button("Delete###Delete"))
+            {
+                Config.ActivityConfigs.Remove(activityConfig);
+                _tabStrip.Forget(activityConfig);
+                if (Config.ActiveConfigId == activityConfig.Id && Config.ActivityConfigs.Count > 0)
+                {
+                    Config.ActiveConfigId = Config.ActivityConfigs[0].Id;
+                }
+                Config.Save();
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool ImportOver(ActivityConfig activityConfig)
+    {
+        if (!ActivityConfig.TryImportFromJson(ImGui.GetClipboardText(), out var imported, out var error))
+        {
+            Plugin.ChatGui.PrintError($"✗ Import failed: {error}");
             return false;
         }
+
+        imported!.Id = activityConfig.Id;
+        imported.Name = $"{imported.Name} (Imported)";
+        Config.ActivityConfigs[Config.ActivityConfigs.IndexOf(activityConfig)] = imported;
+        _tabStrip.Forget(activityConfig);
+        _tabStrip.Selected = imported;
+        _cachedConfigCount = -1;
+        Config.Save();
+        Plugin.ChatGui.Print("✓ Config imported from clipboard!");
+        return true;
     }
 
     private static void DrawTemplateVariablesTable()
     {
         if (!ImGui.CollapsingHeader("Available Template Variables###Properties")) return;
 
-        if (ImGui.BeginTable("Properties", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable, new(ImGui.GetContentRegionAvail().X, VariablesTableHeight * ImGuiHelpers.GlobalScale)))
+        using var table = ImRaii.Table("Properties", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable, new(ImGui.GetContentRegionAvail().X, VariablesTableHeight * ImGuiHelpers.GlobalScale));
+        if (!table) return;
+
+        ImGui.TableSetupColumn("Name###PropertyNames", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn("Type###PropertyTypes", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableHeadersRow();
+
+        foreach (var (name, kind) in TemplateVariables)
         {
-            ImGui.TableSetupColumn("Name###PropertyNames", ImGuiTableColumnFlags.WidthStretch);
-            ImGui.TableSetupColumn("Type###PropertyTypes", ImGuiTableColumnFlags.WidthStretch);
-            ImGui.TableHeadersRow();
-
-            ImGui.TableNextRow(); ImGui.TableNextColumn(); ImGui.Text("Activity.Name"); ImGui.TableNextColumn(); ImGui.Text("System.String");
-            ImGui.TableNextRow(); ImGui.TableNextColumn(); ImGui.Text("Activity.Artists"); ImGui.TableNextColumn(); ImGui.Text("System.Collections.Generic.List<SimpleArtist>");
-            ImGui.TableNextRow(); ImGui.TableNextColumn(); ImGui.Text("Activity.Artists[0].Name"); ImGui.TableNextColumn(); ImGui.Text("System.String");
-            ImGui.TableNextRow(); ImGui.TableNextColumn(); ImGui.Text("Activity.Album.Name"); ImGui.TableNextColumn(); ImGui.Text("System.String");
-            ImGui.TableNextRow(); ImGui.TableNextColumn(); ImGui.Text("Activity.DurationMs"); ImGui.TableNextColumn(); ImGui.Text("System.Int32");
-            ImGui.TableNextRow(); ImGui.TableNextColumn(); ImGui.Text("Activity.ProgressMs"); ImGui.TableNextColumn(); ImGui.Text("System.Int32");
-            ImGui.TableNextRow(); ImGui.TableNextColumn(); ImGui.Text("Activity.Popularity"); ImGui.TableNextColumn(); ImGui.Text("System.Int32");
-
-            foreach (var (variable, type) in ContextVariables)
-            {
-                if (ImGui.TableNextColumn())
-                {
-                    ImGui.Text(variable);
-                }
-                if (ImGui.TableNextColumn())
-                {
-                    ImGui.Text(type);
-                }
-            }
-
-            ImGui.EndTable();
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(name);
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(kind);
         }
     }
 
@@ -820,7 +723,6 @@ public class ConfigWindow : Window
             activityConfig.IsPrefix = isPrefix;
             Config.Save();
         }
-
 
         ImGui.SameLine();
 
@@ -868,46 +770,7 @@ public class ConfigWindow : Window
 
     private void DrawGradientSettings(ActivityConfig activityConfig, Vector2 checkboxSize)
     {
-        var currentLabel = activityConfig.GradientColourSet switch
-        {
-            null => "None",
-            -1   => "Two Color",
-            var i => GradientPresets.GetName(i!.Value)
-        };
-
-        ImGui.SetNextItemWidth(GradientComboWidth * ImGuiHelpers.GlobalScale);
-        if (ImGui.BeginCombo("###Gradient", currentLabel))
-        {
-            if (ImGui.Selectable("None", activityConfig.GradientColourSet == null))
-            {
-                activityConfig.GradientColourSet = null;
-                activityConfig.GradientAnimationStyle = null;
-                Config.Save();
-            }
-
-            if (ImGui.Selectable("Two Color", activityConfig.GradientColourSet == -1))
-            {
-                activityConfig.GradientColourSet = -1;
-                activityConfig.GradientAnimationStyle ??= GradientAnimationStyle.Wave;
-                activityConfig.Glow ??= new Vector3(0.81f, 0.35f, 0.82f);
-                activityConfig.Color3 ??= new Vector3(1f, 0.84f, 0f);
-                Config.Save();
-            }
-
-            ImGui.Separator();
-
-            for (var i = 0; i < GradientPresets.NumPresets; i++)
-            {
-                if (ImGui.Selectable(GradientPresets.GetName(i), activityConfig.GradientColourSet == i))
-                {
-                    activityConfig.GradientColourSet = i;
-                    activityConfig.GradientAnimationStyle ??= GradientAnimationStyle.Wave;
-                    Config.Save();
-                }
-            }
-
-            ImGui.EndCombo();
-        }
+        DrawGradientCombo(activityConfig);
 
         if (activityConfig.GradientColourSet == null) return;
 
@@ -937,18 +800,58 @@ public class ConfigWindow : Window
         }
     }
 
+    private void DrawGradientCombo(ActivityConfig activityConfig)
+    {
+        var currentLabel = activityConfig.GradientColourSet switch
+        {
+            null => "None",
+            -1 => "Two Color",
+            var i => GradientPresets.GetName(i!.Value)
+        };
+
+        ImGui.SetNextItemWidth(GradientComboWidth * ImGuiHelpers.GlobalScale);
+        using var combo = ImRaii.Combo("###Gradient", currentLabel);
+        if (!combo) return;
+
+        if (ImGui.Selectable("None", activityConfig.GradientColourSet == null))
+        {
+            activityConfig.GradientColourSet = null;
+            activityConfig.GradientAnimationStyle = null;
+            Config.Save();
+        }
+
+        if (ImGui.Selectable("Two Color", activityConfig.GradientColourSet == -1))
+        {
+            activityConfig.GradientColourSet = -1;
+            activityConfig.GradientAnimationStyle ??= GradientAnimationStyle.Wave;
+            activityConfig.Glow ??= new Vector3(0.81f, 0.35f, 0.82f);
+            activityConfig.Color3 ??= new Vector3(1f, 0.84f, 0f);
+            Config.Save();
+        }
+
+        ImGui.Separator();
+
+        for (var i = 0; i < GradientPresets.NumPresets; i++)
+        {
+            if (ImGui.Selectable(GradientPresets.GetName(i), activityConfig.GradientColourSet == i))
+            {
+                activityConfig.GradientColourSet = i;
+                activityConfig.GradientAnimationStyle ??= GradientAnimationStyle.Wave;
+                Config.Save();
+            }
+        }
+    }
+
     private async Task StartSpotifyAuth()
     {
         _authInProgress = true;
+        _authFailed = false;
         try
         {
             var success = await SpotifyAuthenticator.AuthenticateAsync().ConfigureAwait(false);
+            _authFailed = !success;
             if (success)
             {
-                // Drop the cached client so the next API call refreshes with
-                // the new grant immediately, without this, re-authenticating
-                // (e.g. to pick up a newly added scope) keeps serving the old
-                // access token for up to another 55 minutes.
                 SpotifyPollingService.ResetClient();
             }
         }

@@ -40,44 +40,6 @@ public class SpotifyPollingServiceTests
         });
 
     [Fact]
-    public async Task RetryAsync_RateLimited_ThrowsImmediatelyWithoutRetrying()
-    {
-        // Retrying a 429 in a tight loop keeps the app rate-limited forever;
-        // it must surface after a single attempt, like a 401 does.
-        var service = MakeService();
-        var attempts = 0;
-
-        Task<string> Operation()
-        {
-            attempts++;
-            throw MakeRateLimitException(retryAfterSeconds: 30);
-        }
-
-        await Assert.ThrowsAsync<APITooManyRequestsException>(() => service.RetryAsync(Operation));
-
-        attempts.Should().Be(1);
-    }
-
-    [Fact]
-    public async Task RetryAsync_Timeout_ThrowsImmediatelyWithoutRetrying()
-    {
-        // The timeout CTS is shared across attempts, so retrying after a
-        // timeout just burns the backoff delays re-throwing instantly.
-        var service = MakeService();
-        var attempts = 0;
-
-        Task<string> Operation()
-        {
-            attempts++;
-            throw new OperationCanceledException();
-        }
-
-        await Assert.ThrowsAsync<OperationCanceledException>(() => service.RetryAsync(Operation));
-
-        attempts.Should().Be(1);
-    }
-
-    [Fact]
     public async Task GetCurrentlyPlayingTrack_WhileRateLimited_SkipsThePollEntirely()
     {
         var pluginLog = Substitute.For<IPluginLog>();

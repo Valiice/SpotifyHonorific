@@ -33,9 +33,16 @@ public class TrackQueueService
             return;
         }
 
+        if (_pollingService.RateLimitGate.IsActive(DateTime.Now))
+        {
+            _chat.PrintError("SpotifyHonorific: Spotify is rate limiting requests right now. Try again in a little while.");
+            return;
+        }
+
+        using var cts = _pollingService.CreateRequestCancellation();
         try
         {
-            var spotify = await _pollingService.GetAuthenticatedClientAsync().ConfigureAwait(false);
+            var spotify = await _pollingService.GetAuthenticatedClientAsync(cts.Token).ConfigureAwait(false);
             if (spotify == null)
             {
                 _chat.PrintError("SpotifyHonorific: Not authenticated with Spotify. Use /spotifyhonorific config to log in.");
@@ -46,7 +53,7 @@ public class TrackQueueService
             // the poll loop hit these too, and without it a transient rejection
             // tells the user to re-authenticate, which does not help.
             var searchResponse = await _pollingService.RunWithAuthRetryAsync(spotify, s => s.Search
-                .Item(new SearchRequest(SearchRequest.Types.Track, query) { Limit = SEARCH_RESULT_LIMIT }))
+                .Item(new SearchRequest(SearchRequest.Types.Track, query) { Limit = SEARCH_RESULT_LIMIT }, cts.Token))
                 .ConfigureAwait(false);
             var tracks = searchResponse.Tracks?.Items;
             if (tracks == null || tracks.Count == 0)
@@ -60,11 +67,21 @@ public class TrackQueueService
             // Re-read the client: if the search above recovered from a 401 it
             // did so onto a fresh one, and starting the queue call from the
             // rejected client would burn a second refresh to rediscover that.
-            var queueClient = await _pollingService.GetAuthenticatedClientAsync().ConfigureAwait(false) ?? spotify;
+            var queueClient = await _pollingService.GetAuthenticatedClientAsync(cts.Token).ConfigureAwait(false) ?? spotify;
             await _pollingService.RunWithAuthRetryAsync(queueClient,
-                s => s.Player.AddToQueue(new PlayerAddToQueueRequest(track.Uri))).ConfigureAwait(false);
+                s => s.Player.AddToQueue(new PlayerAddToQueueRequest(track.Uri), cts.Token)).ConfigureAwait(false);
             var artistNames = string.Join(", ", track.Artists.Select(a => a.Name));
             _chat.Print($"SpotifyHonorific: Queued \"{track.Name}\" by {artistNames}.");
+        }
+        catch (OperationCanceledException)
+        {
+            if (_pollingService.IsShutDown) return;
+            _chat.PrintError("SpotifyHonorific: Spotify did not answer in time. Try again in a moment.");
+        }
+        catch (APITooManyRequestsException e)
+        {
+            _pollingService.HandleRateLimit(e);
+            _chat.PrintError("SpotifyHonorific: Spotify is rate limiting requests right now. Try again in a little while.");
         }
         catch (APIUnauthorizedException e)
         {

@@ -44,8 +44,13 @@ public class SpotifyPlaceholderDetectorTests
     [Fact]
     public void IsNoInfoPhase_CleanedPlaybackTimer_ReturnsTrue()
     {
-        // "02:56 / 04:04" after TitleTextCleaner becomes digits and whitespace
-        SpotifyPlaceholderDetector.IsNoInfoPhase("0256 0404").Should().BeTrue();
+        SpotifyPlaceholderDetector.IsNoInfoPhase(TitleTextCleaner.Clean("02:56 / 04:04")).Should().BeTrue();
+    }
+
+    [Fact]
+    public void IsNoInfoPhase_NumericTrackName_ReturnsFalse()
+    {
+        SpotifyPlaceholderDetector.IsNoInfoPhase(TitleTextCleaner.Clean("♪505♪")).Should().BeFalse();
     }
 
     [Fact]

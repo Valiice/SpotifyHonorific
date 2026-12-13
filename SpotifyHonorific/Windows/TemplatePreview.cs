@@ -15,6 +15,8 @@ internal sealed class TemplatePreview
 {
     private const double RefreshSeconds = 0.25;
     private const float Indent = 10;
+    private static readonly string OverLengthWarning =
+        $"⚠ Title is over {TitleRenderingService.MAX_TITLE_LENGTH} characters and will be cut short. Use 'string.truncate' to choose where.";
 
     private static readonly object MockTrack = new
     {
@@ -33,6 +35,7 @@ internal sealed class TemplatePreview
     private string _titleSource = string.Empty;
     private string _filterSource = string.Empty;
     private Template? _titleTemplate;
+    private Template? _filterTemplate;
     private double _renderedAt;
 
     private string? _error;
@@ -66,7 +69,7 @@ internal sealed class TemplatePreview
         if (_filterResult == true)
             Theme.Pill("filter matches", Theme.Green);
         else
-            Theme.Pill("filter skipped", Theme.Red);
+            Theme.Pill("filter hides the title", Theme.Red);
     }
 
     private void DrawResult(ActivityConfig config)
@@ -86,7 +89,7 @@ internal sealed class TemplatePreview
 
         if (!_fits)
         {
-            ImGuiHelper.TextWarning("⚠ Title exceeds 32 character limit and will be rejected by Honorific plugin.");
+            ImGuiHelper.TextWarning(OverLengthWarning);
         }
     }
 
@@ -98,11 +101,16 @@ internal sealed class TemplatePreview
             && ReferenceEquals(track, _track)
             && config.TitleTemplate == _titleSource
             && config.FilterTemplate == _filterSource;
-        if (inputsUnchanged && now - _renderedAt < RefreshSeconds) return;
+        if (inputsUnchanged && (!TemplateHelper.IsTimeDependent(config) || now - _renderedAt < RefreshSeconds)) return;
 
         if (_titleTemplate == null || config.TitleTemplate != _titleSource)
         {
             _titleTemplate = Template.Parse(config.TitleTemplate);
+        }
+
+        if (config.FilterTemplate != _filterSource || (_filterTemplate == null && !string.IsNullOrWhiteSpace(config.FilterTemplate)))
+        {
+            _filterTemplate = string.IsNullOrWhiteSpace(config.FilterTemplate) ? null : Template.Parse(config.FilterTemplate);
         }
 
         _config = config;
@@ -115,7 +123,7 @@ internal sealed class TemplatePreview
         try
         {
             Render(track, playbackState);
-            _filterResult = ConfigWindow.EvaluateFilterTemplate(config.FilterTemplate, track);
+            _filterResult = _filterTemplate == null ? null : TitleRenderingService.PassesFilter(_filterTemplate, track);
         }
         catch (Exception ex)
         {

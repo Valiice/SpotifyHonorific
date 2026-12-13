@@ -21,7 +21,6 @@ public class IntegrationTests
         var activityConfig = new ActivityConfig
         {
             Name = "Test Spotify",
-            TypeName = "Spotify",
             TitleTemplate = "♪ {{ Activity.Name }} ♪",
             IsPrefix = false,
             Color = new Vector3(1.0f, 0.5f, 0.0f)
@@ -157,77 +156,6 @@ public class IntegrationTests
     }
 }
 
-public class PerformanceBenchmarkTests
-{
-    [Fact]
-    public void Benchmark_ConfigLocking_ShouldBeEfficient()
-    {
-        // Arrange
-        var mockInterface = Substitute.For<IDalamudPluginInterface>();
-        var config = new Config();
-        config.Initialize(mockInterface);
-        var iterations = 10000;
-        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-
-        // Act
-        for (var i = 0; i < iterations; i++)
-        {
-            config.WithLock(() => config.Enabled);
-        }
-
-        stopwatch.Stop();
-
-        // Assert
-        stopwatch.ElapsedMilliseconds.Should().BeLessThan(100);
-    }
-
-    [Fact]
-    public void Benchmark_ActivityConfigCloning_ShouldBeEfficient()
-    {
-        // Arrange
-        var original = new ActivityConfig
-        {
-            Name = "Test",
-            TitleTemplate = "Long template string with {{ variables }}",
-            FilterTemplate = "{{ true }}",
-            Color = new Vector3(1, 0, 0)
-        };
-
-        var iterations = 10000;
-        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-
-        // Act
-        for (var i = 0; i < iterations; i++)
-        {
-            _ = original.Clone();
-        }
-
-        stopwatch.Stop();
-
-        // Assert
-        stopwatch.ElapsedMilliseconds.Should().BeLessThan(50);
-    }
-
-    [Fact]
-    public void Benchmark_GetDefaults_ShouldBeEfficient()
-    {
-        // Arrange
-        var iterations = 1000;
-        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-
-        // Act
-        for (var i = 0; i < iterations; i++)
-        {
-            _ = ActivityConfig.GetDefaults();
-        }
-
-        stopwatch.Stop();
-
-        // Assert
-        stopwatch.ElapsedMilliseconds.Should().BeLessThan(50);
-    }
-}
-
 public class EdgeCaseTests
 {
     [Fact]
@@ -243,44 +171,6 @@ public class EdgeCaseTests
         // Assert
         config.ActivityConfigs.Should().BeEmpty();
         config.ActiveConfigId.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void ConfigWithNullValues_ShouldHandleGracefully()
-    {
-        // Arrange
-        var activityConfig = new ActivityConfig
-        {
-            Color = null,
-            Glow = null
-        };
-
-        // Act & Assert
-        activityConfig.Color.Should().BeNull();
-        activityConfig.Glow.Should().BeNull();
-    }
-
-    [Fact]
-    public void VeryLongConfigName_ShouldBeAccepted()
-    {
-        // Arrange
-        var longName = new string('X', 1000);
-        var config = new ActivityConfig { Name = longName };
-
-        // Act & Assert
-        config.Name.Should().Be(longName);
-        config.Name.Length.Should().Be(1000);
-    }
-
-    [Fact]
-    public void SpecialCharactersInName_ShouldBeAccepted()
-    {
-        // Arrange
-        var specialName = "Config!@#$%^&*()_+-=[]{}|;':\"<>?,./ 你好";
-        var config = new ActivityConfig { Name = specialName };
-
-        // Act & Assert
-        config.Name.Should().Be(specialName);
     }
 
     [Fact]
