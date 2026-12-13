@@ -516,15 +516,14 @@ public partial class Updater : IDisposable
         var activityConfig = _config.WithLock(() =>
             ValidationHelper.FindActiveConfig(_config.ActivityConfigs, _config.ActiveConfigId));
 
-        var passesFilter = activityConfig != null && _renderingService.PassesFilter(activityConfig, track);
         if (Diagnostics.Enabled)
         {
-            Diagnostics.Event($"track: '{track.Name}' id={track.Id} config={activityConfig?.Name ?? "(none)"} passesFilter={passesFilter}");
+            Diagnostics.Event($"track: '{track.Name}' id={track.Id} config={activityConfig?.Name ?? "(none)"}");
         }
 
-        if (activityConfig == null || !passesFilter)
+        if (activityConfig == null)
         {
-            ClearTitle(activityConfig == null ? "no active config" : "filter rejected track");
+            ClearTitle("no active config");
             return;
         }
 

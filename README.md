@@ -71,7 +71,6 @@ You can customize how your title looks using [Scriban](https://github.com/scriba
 
 ### Behavior
 * **Hide title in duties:** An option in the Account tab. While you are in a duty your song title is removed and the plugin stops checking Spotify. The title comes back when you leave.
-* **Filter template:** Optional. If it renders `false` for a track, no title is shown for that track. If it is empty, broken, or renders anything else, the title is shown. The filter sees the track's own fields, not `Activity.ProgressMs` or `Context`.
 * **AFK pause (in-game only):** When your character's in-game online status is set to **Away from Keyboard** *and* nothing is currently playing on Spotify, the plugin stops polling until either the status clears or music resumes. This is not desktop-idle detection — it only triggers when FFXIV itself marks you as AFK, either via the `/afk` command or via the in-game auto-AFK timer (Character Configuration → General → "Display 'Away from Keyboard' status if idle"). If you've disabled that auto-timer, only a manual `/afk` will engage the pause.
 
 ### Template Variables

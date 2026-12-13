@@ -15,7 +15,6 @@ public class ActivityConfigTests
 
         // Assert
         config.Name.Should().BeEmpty();
-        config.FilterTemplate.Should().BeEmpty();
         config.TitleTemplate.Should().BeEmpty();
         config.IsPrefix.Should().BeFalse();
         config.Color.Should().BeNull();
@@ -29,7 +28,6 @@ public class ActivityConfigTests
         var original = new ActivityConfig
         {
             Name = "Test Config",
-            FilterTemplate = "{{ true }}",
             TitleTemplate = "♪ {{ Activity.Name }} ♪",
             IsPrefix = true,
             Color = new Vector3(1.0f, 0.5f, 0.0f),
@@ -42,7 +40,6 @@ public class ActivityConfigTests
         // Assert
         clone.Should().NotBeSameAs(original);
         clone.Name.Should().Be(original.Name);
-        clone.FilterTemplate.Should().Be(original.FilterTemplate);
         clone.TitleTemplate.Should().Be(original.TitleTemplate);
         clone.IsPrefix.Should().Be(original.IsPrefix);
         clone.Color.Should().Be(original.Color);
@@ -93,7 +90,6 @@ public class ActivityConfigTests
         var spotifyConfig = defaults.FirstOrDefault(c => c.Name.Contains("Spotify"));
         spotifyConfig.Should().NotBeNull();
         spotifyConfig.TitleTemplate.Should().NotBeEmpty();
-        spotifyConfig.FilterTemplate.Should().NotBeEmpty();
     }
 
     [Fact]
@@ -125,6 +121,15 @@ public class ActivityConfigTests
         // Assert
         secondCall.Should().HaveCount(originalCount);
         secondCall[0].Name.Should().Be(originalName);
+    }
+
+    [Fact]
+    public void TryImportFromJson_OldConfigWithFilterTemplate_StillImports()
+    {
+        var imported = ActivityConfig.TryImportFromJson("""{"Name":"Old","FilterTemplate":"{{ true }}","TitleTemplate":"x"}""", out var config, out _);
+
+        imported.Should().BeTrue();
+        config!.TitleTemplate.Should().Be("x");
     }
 
     [Fact]

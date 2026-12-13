@@ -22,7 +22,6 @@ public class ConfigWindow : Window
     private const int SPOTIFY_CLIENT_ID_MAX_LENGTH = 100;
     private const ushort MAX_INPUT_LENGTH = ushort.MaxValue;
     private const float SectionIndent = 10;
-    private const float FilterInputHeight = 50;
     private const float MinTitleInputHeight = 120;
     private const float VariablesTableHeight = 200;
     private const float GradientComboWidth = 160;
@@ -566,23 +565,8 @@ public class ConfigWindow : Window
 
         DrawTemplateVariablesTable();
 
-        var filterTemplate = activityConfig.FilterTemplate;
         var titleTemplate = activityConfig.TitleTemplate;
         var availableWidth = ImGui.GetContentRegionAvail().X;
-
-        ImGui.TextColored(Theme.Muted, "FILTER TEMPLATE");
-        if (DrawTemplateInput("###FilterTemplate",
-                             ref filterTemplate,
-                             new(availableWidth, FilterInputHeight * ImGuiHelpers.GlobalScale),
-                             "Optional. When this renders false, no title is shown for the track.\nLeave empty or render true to always show it.\nExample: {{ Activity.Artists[0].Name != \"Rick Astley\" }}"))
-        {
-            activityConfig.FilterTemplate = filterTemplate;
-            _pendingSave = true;
-        }
-        if (ImGui.IsItemDeactivatedAfterEdit())
-        {
-            SaveIfPending();
-        }
 
         ImGui.TextColored(Theme.Muted, "TITLE TEMPLATE");
         var titleInputHeight = Math.Max(MinTitleInputHeight * ImGuiHelpers.GlobalScale, ImGui.GetContentRegionAvail().Y - _belowTitleInputHeight);
