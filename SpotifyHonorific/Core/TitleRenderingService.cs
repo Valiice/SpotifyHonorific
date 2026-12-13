@@ -75,27 +75,6 @@ public class TitleRenderingService
         return title;
     }
 
-    public bool PassesFilter(ActivityConfig activityConfig, object track)
-    {
-        if (string.IsNullOrWhiteSpace(activityConfig.FilterTemplate)) return true;
-        return PassesFilter(_templateCache.GetOrCreate(activityConfig.FilterTemplate, out _), track);
-    }
-
-    internal static bool PassesFilter(Template? filter, object track)
-    {
-        if (filter == null || filter.HasErrors) return true;
-
-        try
-        {
-            var result = filter.Render(new { Activity = track }, member => member.Name).Trim();
-            return !bool.TryParse(result, out var passes) || passes;
-        }
-        catch (Exception)
-        {
-            return true;
-        }
-    }
-
     private void ReportTemplateErrorOnce(string? errorMessage)
     {
         if (errorMessage == _reportedTemplateError) return;

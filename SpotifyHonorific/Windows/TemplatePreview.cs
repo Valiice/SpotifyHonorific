@@ -33,9 +33,7 @@ internal sealed class TemplatePreview
     private ActivityConfig? _config;
     private object? _track;
     private string _titleSource = string.Empty;
-    private string _filterSource = string.Empty;
     private Template? _titleTemplate;
-    private Template? _filterTemplate;
     private double _renderedAt;
 
     private string? _error;
@@ -43,7 +41,6 @@ internal sealed class TemplatePreview
     private string _lengthLabel = string.Empty;
     private bool _fits;
     private bool _isMock;
-    private bool? _filterResult;
 
     public void Draw(ActivityConfig config, PlaybackState playbackState)
     {
@@ -62,14 +59,6 @@ internal sealed class TemplatePreview
         {
             DrawResult(config);
         }
-
-        if (_filterResult == null) return;
-
-        ImGui.Spacing();
-        if (_filterResult == true)
-            Theme.Pill("filter matches", Theme.Green);
-        else
-            Theme.Pill("filter hides the title", Theme.Red);
     }
 
     private void DrawResult(ActivityConfig config)
@@ -99,8 +88,7 @@ internal sealed class TemplatePreview
         var now = ImGui.GetTime();
         var inputsUnchanged = ReferenceEquals(config, _config)
             && ReferenceEquals(track, _track)
-            && config.TitleTemplate == _titleSource
-            && config.FilterTemplate == _filterSource;
+            && config.TitleTemplate == _titleSource;
         if (inputsUnchanged && (!TemplateHelper.IsTimeDependent(config) || now - _renderedAt < RefreshSeconds)) return;
 
         if (_titleTemplate == null || config.TitleTemplate != _titleSource)
@@ -108,27 +96,19 @@ internal sealed class TemplatePreview
             _titleTemplate = Template.Parse(config.TitleTemplate);
         }
 
-        if (config.FilterTemplate != _filterSource || (_filterTemplate == null && !string.IsNullOrWhiteSpace(config.FilterTemplate)))
-        {
-            _filterTemplate = string.IsNullOrWhiteSpace(config.FilterTemplate) ? null : Template.Parse(config.FilterTemplate);
-        }
-
         _config = config;
         _track = track;
         _titleSource = config.TitleTemplate;
-        _filterSource = config.FilterTemplate;
         _renderedAt = now;
         _isMock = ReferenceEquals(track, MockTrack);
 
         try
         {
             Render(track, playbackState);
-            _filterResult = _filterTemplate == null ? null : TitleRenderingService.PassesFilter(_filterTemplate, track);
         }
         catch (Exception ex)
         {
             _error = $"Preview Error: {ex.Message}";
-            _filterResult = null;
         }
     }
 

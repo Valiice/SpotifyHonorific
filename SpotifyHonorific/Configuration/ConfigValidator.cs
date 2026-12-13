@@ -52,7 +52,6 @@ public static class ConfigValidator
         var prefix = string.IsNullOrWhiteSpace(config.Name) ? "Unnamed config" : $"'{config.Name}'";
 
         ValidateTitleTemplate(config, prefix, errors);
-        ValidateFilterTemplate(config, prefix, errors);
         ValidateColors(config, prefix, errors);
     }
 
@@ -76,21 +75,6 @@ public static class ConfigValidator
         if (!hasTruncate && config.TitleTemplate.Length > 100)
         {
             errors.Add($"{prefix}: Title template is very long ({config.TitleTemplate.Length} chars) and doesn't use the 'truncate' filter. A title over 32 characters is cut short at the end.");
-        }
-    }
-
-    private static void ValidateFilterTemplate(ActivityConfig config, string prefix, List<string> errors)
-    {
-        if (string.IsNullOrWhiteSpace(config.FilterTemplate))
-        {
-            return;
-        }
-
-        var filterTemplate = Template.Parse(config.FilterTemplate);
-        if (filterTemplate.HasErrors)
-        {
-            var templateErrors = TemplateHelper.GetTemplateErrors(filterTemplate);
-            errors.Add($"{prefix}: Invalid filter template syntax - {templateErrors}");
         }
     }
 

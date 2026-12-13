@@ -46,16 +46,6 @@ public class ConfigValidatorTests
     }
 
     [Fact]
-    public void BrokenFilterTemplate_IsReported()
-    {
-        var config = AuthenticatedConfig(new ActivityConfig { Name = "Filter", TitleTemplate = "x", FilterTemplate = "{{ if }}" });
-
-        ConfigValidator.Validate(config, out var errors);
-
-        errors.Should().ContainSingle(e => e.StartsWith("'Filter': Invalid filter template syntax"));
-    }
-
-    [Fact]
     public void ColourOutsideTheNormalizedRange_IsReported()
     {
         var config = AuthenticatedConfig(new ActivityConfig { Name = "Loud", TitleTemplate = "x", Color = new System.Numerics.Vector3(2, 0, 0) });
