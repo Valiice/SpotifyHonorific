@@ -1,11 +1,11 @@
 using Dalamud.Plugin.Services;
 using Dalamud.Utility;
 using SpotifyAPI.Web;
-using SpotifyAPI.Web.Auth;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -22,13 +22,17 @@ public class SpotifyPollingService : IDisposable
 {
     private const int API_TIMEOUT_MS = 5000;
     internal const int TOKEN_REFRESH_TIMEOUT_MS = 30000;
-    private const int TOKEN_REFRESH_WINDOW_MINUTES = 55;
-    private const int MAX_RETRY_ATTEMPTS = 3;
+    private const int DEFAULT_TOKEN_LIFETIME_SECONDS = 3600;
+    private const int TOKEN_EXPIRY_MARGIN_SECONDS = 300;
+    internal const int REFRESH_FAILURE_BACKOFF_SECONDS = 30;
     private const int MAX_RESPONSE_TIME_SAMPLES = 100;
     // Forced refreshes needed before we stop assuming it is a one-off and tell
     // the user something else is using their Spotify app.
     internal const int TOKEN_CONFLICT_THRESHOLD = 3;
     internal const double ERROR_ANNOUNCE_COOLDOWN_MINUTES = 5;
+
+    private static readonly SpotifyClientConfig ClientConfig = SpotifyClientConfig.CreateDefault();
+    private static readonly OAuthClient TokenClient = new(ClientConfig);
 
     private readonly Config _config;
     private readonly IPluginLog _pluginLog;
@@ -37,7 +41,8 @@ public class SpotifyPollingService : IDisposable
     private readonly SpotifyClientFactory _createClient;
 
     private ISpotifyClient? _spotify;
-    private string? _currentAccessToken;
+    private DateTime _accessTokenExpiresAt;
+    private DateTime _nextRefreshAllowedAt;
     private bool _rateLimitAnnounced;
     private bool _tokenConflictAnnounced;
     private string? _lastAnnouncedError;
@@ -47,12 +52,14 @@ public class SpotifyPollingService : IDisposable
     // would race with the same single-use PKCE refresh token, and the loser's
     // 400 would wipe the token the winner just saved.
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
+    private readonly CancellationTokenSource _shutdown = new();
     private readonly object _statsLock = new();
 
     private const int MAX_EVENTS = 100;
 
     private int _apiCallCount;
     private int _apiErrorCount;
+    private string _traceNotPlaying = string.Empty;
     private readonly Queue<long> _apiResponseTimes = new(MAX_RESPONSE_TIME_SAMPLES);
     private readonly Queue<PollEvent> _events = new(MAX_EVENTS);
 
@@ -75,6 +82,8 @@ public class SpotifyPollingService : IDisposable
     public int AuthRetryCount { get; private set; }
     public int AuthRecoveredCount { get; private set; }
 
+    public string? LastError { get; private set; }
+
     internal RateLimitGate RateLimitGate { get; } = new();
 
     public SpotifyPollingService(Config config, IPluginLog pluginLog, ChatNotifier chat)
@@ -89,11 +98,16 @@ public class SpotifyPollingService : IDisposable
         _pluginLog = pluginLog;
         _chat = chat;
         _refreshToken = tokenRefresher ?? RequestTokenFromSpotify;
-        _createClient = clientFactory ?? (accessToken => new SpotifyClient(accessToken));
+        _createClient = clientFactory ?? (accessToken => new SpotifyClient(ClientConfig.WithToken(accessToken)));
     }
 
     private static Task<PKCETokenResponse> RequestTokenFromSpotify(string clientId, string refreshToken, CancellationToken cancellationToken)
-        => new OAuthClient().RequestToken(new PKCETokenRefreshRequest(clientId, refreshToken), cancellationToken);
+        => TokenClient.RequestToken(new PKCETokenRefreshRequest(clientId, refreshToken), cancellationToken);
+
+    private static string DescribeNotPlaying(CurrentlyPlaying? currentlyPlaying) => currentlyPlaying == null
+        ? "no content (no active device)"
+        : $"isPlaying={currentlyPlaying.IsPlaying} type={currentlyPlaying.CurrentlyPlayingType} " +
+          $"item={currentlyPlaying.Item?.GetType().Name ?? "none"} progressMs={currentlyPlaying.ProgressMs}";
 
     public async Task<SpotifyPollResult?> GetCurrentlyPlayingTrackAsync()
     {
@@ -106,15 +120,15 @@ public class SpotifyPollingService : IDisposable
 
         try
         {
-            using var clientCts = new CancellationTokenSource(TOKEN_REFRESH_TIMEOUT_MS);
-            var spotify = await RetryAsync(
-                () => GetSpotifyClientAsync(clientCts.Token),
-                maxRetries: MAX_RETRY_ATTEMPTS
-            ).ConfigureAwait(false);
+            using var clientCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+            clientCts.CancelAfter(TOKEN_REFRESH_TIMEOUT_MS);
+            var spotify = await GetSpotifyClientAsync(clientCts.Token).ConfigureAwait(false);
 
             if (spotify == null)
             {
-                HandleError(null, "Spotify client is null, likely not authenticated.");
+                HandleError(null, _config.SpotifyRefreshToken.IsNullOrWhitespace()
+                    ? "Not connected to Spotify. Authenticate in /spotifyhonorific config."
+                    : "Could not refresh the Spotify login. Retrying shortly.");
                 return null;
             }
 
@@ -128,10 +142,16 @@ public class SpotifyPollingService : IDisposable
 
             if (currentlyPlaying?.IsPlaying == true && currentlyPlaying.Item is FullTrack track)
             {
+                _traceNotPlaying = string.Empty;
                 return new SpotifyPollResult(track, currentlyPlaying.ProgressMs);
             }
 
+            if (Diagnostics.Enabled) Diagnostics.Changed(ref _traceNotPlaying, $"spotify notPlaying: {DescribeNotPlaying(currentlyPlaying)}");
             return new SpotifyPollResult(null, null);
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+            return null;
         }
         catch (OperationCanceledException)
         {
@@ -140,6 +160,13 @@ public class SpotifyPollingService : IDisposable
             // A timeout says nothing about the token, so the client is kept:
             // discarding it would force a needless refresh on the next poll.
             HandleError(null, "Spotify API request timed out. Retrying next poll.");
+            return null;
+        }
+        catch (HttpRequestException e)
+        {
+            _apiErrorCount++;
+            RecordEvent("networkError", e.HttpRequestError.ToString());
+            HandleError(e, "Could not reach Spotify. Retrying next poll.");
             return null;
         }
         catch (APITooManyRequestsException e)
@@ -166,10 +193,7 @@ public class SpotifyPollingService : IDisposable
         {
             _apiErrorCount++;
             RecordEvent("apiError", e.GetType().Name);
-            // Nothing is known about what this left the client in, so discard
-            // it rather than reuse a possibly faulted one until the 55-minute
-            // refresh window happens to expire.
-            HandleError(e, "Unhandled error during Spotify poll", resetClient: true);
+            HandleError(e, "Unhandled error during Spotify poll");
             return null;
         }
     }
@@ -192,8 +216,9 @@ public class SpotifyPollingService : IDisposable
         {
             RecordAuthRetry();
 
-            using var refreshCts = new CancellationTokenSource(TOKEN_REFRESH_TIMEOUT_MS);
-            var refreshed = await GetSpotifyClientAsync(refreshCts.Token, forceRefresh: true).ConfigureAwait(false);
+            using var refreshCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+            refreshCts.CancelAfter(TOKEN_REFRESH_TIMEOUT_MS);
+            var refreshed = await GetSpotifyClientAsync(refreshCts.Token, rejectedClient: client).ConfigureAwait(false);
             if (refreshed == null)
             {
                 throw;
@@ -207,11 +232,9 @@ public class SpotifyPollingService : IDisposable
 
     private async Task<CurrentlyPlaying?> PollCurrentlyPlayingAsync(ISpotifyClient spotify)
     {
-        using var pollCts = new CancellationTokenSource(API_TIMEOUT_MS);
-        return await RetryAsync(
-            () => spotify.Player.GetCurrentlyPlaying(new PlayerCurrentlyPlayingRequest(), pollCts.Token),
-            maxRetries: MAX_RETRY_ATTEMPTS
-        ).ConfigureAwait(false);
+        using var pollCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+        pollCts.CancelAfter(API_TIMEOUT_MS);
+        return await spotify.Player.GetCurrentlyPlaying(new PlayerCurrentlyPlayingRequest(), pollCts.Token).ConfigureAwait(false);
     }
 
     // A rejected token we are about to refresh and retry. Counted separately
@@ -248,137 +271,129 @@ public class SpotifyPollingService : IDisposable
             ? $"{e.GetType().Name} {(int)status}"
             : e.GetType().Name;
 
+    internal static bool IsLoginRevoked(APIException e)
+    {
+        if (e.Response?.StatusCode == HttpStatusCode.Unauthorized) return true;
+        if (e.Response?.StatusCode != HttpStatusCode.BadRequest) return false;
+
+        var body = e.Response.Body as string ?? string.Empty;
+        return body.Contains("invalid_grant", StringComparison.Ordinal)
+            || body.Contains("invalid_client", StringComparison.Ordinal);
+    }
+
     public void ResetClient()
     {
-        _currentAccessToken = null;
         _spotify = null;
+        _nextRefreshAllowedAt = DateTime.MinValue;
+    }
+
+    internal bool IsShutDown => _shutdown.IsCancellationRequested;
+
+    public CancellationTokenSource CreateRequestCancellation()
+    {
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+        cts.CancelAfter(TOKEN_REFRESH_TIMEOUT_MS);
+        return cts;
     }
 
     public async Task<ISpotifyClient?> GetAuthenticatedClientAsync(CancellationToken cancellationToken = default)
     {
-        using var clientCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var clientCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
         clientCts.CancelAfter(TOKEN_REFRESH_TIMEOUT_MS);
-        return await RetryAsync(
-            () => GetSpotifyClientAsync(clientCts.Token),
-            maxRetries: MAX_RETRY_ATTEMPTS
-        ).ConfigureAwait(false);
+        return await GetSpotifyClientAsync(clientCts.Token).ConfigureAwait(false);
     }
 
-    // forceRefresh discards the cached client from inside the lock, so a
-    // concurrent refresh cannot be clobbered the way an unlocked ResetClient
-    // followed by a re-acquire could.
-    private async Task<ISpotifyClient?> GetSpotifyClientAsync(CancellationToken cancellationToken = default, bool forceRefresh = false)
+    private async Task<ISpotifyClient?> GetSpotifyClientAsync(CancellationToken cancellationToken, ISpotifyClient? rejectedClient = null)
     {
         await _refreshLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var refreshToken = string.Empty;
         try
         {
-            var (refreshToken, clientId, lastAuthTime) = _config.WithLock(() =>
-                (_config.SpotifyRefreshToken, _config.SpotifyClientId, _config.LastSpotifyAuthTime));
+            string clientId;
+            (refreshToken, clientId) = _config.WithLock(() => (_config.SpotifyRefreshToken, _config.SpotifyClientId));
 
             if (refreshToken.IsNullOrWhitespace() || clientId.IsNullOrWhitespace())
             {
                 return null;
             }
 
-            if (!forceRefresh && _spotify != null && _currentAccessToken != null && lastAuthTime.AddMinutes(TOKEN_REFRESH_WINDOW_MINUTES) > DateTime.Now)
+            var now = DateTime.UtcNow;
+            var forceRefresh = rejectedClient != null && ReferenceEquals(rejectedClient, _spotify);
+            if (!forceRefresh && _spotify != null && now < _accessTokenExpiresAt)
             {
                 return _spotify;
+            }
+
+            if (now < _nextRefreshAllowedAt)
+            {
+                return null;
             }
 
             _pluginLog.Debug("Spotify token expired or missing, requesting new one...");
 
             var response = await _refreshToken(clientId, refreshToken, cancellationToken).ConfigureAwait(false);
+            var lifetimeSeconds = response.ExpiresIn > 0 ? response.ExpiresIn : DEFAULT_TOKEN_LIFETIME_SECONDS;
 
-            _currentAccessToken = response.AccessToken;
-            TokenRefreshCount++;
-            RecordEvent("tokenRefresh");
-
-            _config.WithLock(() =>
+            var stillCurrent = _config.WithLock(() =>
             {
+                if (_config.SpotifyRefreshToken != refreshToken) return false;
                 if (!string.IsNullOrEmpty(response.RefreshToken))
                 {
                     _config.SpotifyRefreshToken = response.RefreshToken;
                 }
                 _config.LastSpotifyAuthTime = DateTime.Now;
-                _config.Save();
+                _config.SaveWithoutRevisionBump();
+                return true;
             });
 
-            _spotify = _createClient(_currentAccessToken);
+            if (!stillCurrent)
+            {
+                RecordEvent("refreshSuperseded");
+                _spotify = null;
+                return null;
+            }
+
+            TokenRefreshCount++;
+            RecordEvent("tokenRefresh", $"expiresIn={lifetimeSeconds}s");
+            _accessTokenExpiresAt = now.AddSeconds(Math.Max(lifetimeSeconds - TOKEN_EXPIRY_MARGIN_SECONDS, lifetimeSeconds / 2));
+            _spotify = _createClient(response.AccessToken);
             return _spotify;
         }
-        catch (APIException e) when (e.Response?.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized)
+        catch (APIException e) when (IsLoginRevoked(e))
         {
-            _pluginLog.Error(e, "Spotify rejected the refresh token, clearing authentication.");
-            _config.WithLock(() =>
+            var cleared = _config.WithLock(() =>
             {
+                if (_config.SpotifyRefreshToken != refreshToken) return false;
                 _config.SpotifyRefreshToken = string.Empty;
                 _config.Save();
+                return true;
             });
+            RecordEvent("loginRevoked", $"{DescribeApiError(e)} cleared={cleared}");
+            _pluginLog.Error(e, "Spotify rejected the refresh token, clearing authentication.");
+            _spotify = null;
             return null;
         }
         catch (OperationCanceledException)
         {
             throw;
         }
+        catch (APITooManyRequestsException)
+        {
+            throw;
+        }
         catch (Exception e)
         {
-            _pluginLog.Warning(e, "Transient error refreshing Spotify token, will retry next poll cycle.");
+            RecordEvent("refreshFailed", e.GetType().Name);
+            _pluginLog.Warning(e, $"Could not refresh the Spotify token, trying again in {REFRESH_FAILURE_BACKOFF_SECONDS}s.");
+            LastError = $"Could not refresh the Spotify login. Retrying in {REFRESH_FAILURE_BACKOFF_SECONDS}s.";
             _spotify = null;
-            _currentAccessToken = null;
+            _nextRefreshAllowedAt = DateTime.UtcNow.AddSeconds(REFRESH_FAILURE_BACKOFF_SECONDS);
             return null;
         }
         finally
         {
             _refreshLock.Release();
         }
-    }
-
-    internal async Task<T?> RetryAsync<T>(Func<Task<T>> operation, int maxRetries = MAX_RETRY_ATTEMPTS)
-    {
-        for (var attempt = 0; attempt < maxRetries; attempt++)
-        {
-            try
-            {
-                return await operation().ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                if (attempt == maxRetries - 1)
-                {
-                    throw;
-                }
-
-                // Retrying a 429 in a tight loop keeps the rate limit from
-                // ever clearing; surface it immediately like a 401.
-                if (ex is APITooManyRequestsException)
-                {
-                    throw;
-                }
-
-                if (ex is APIException apiEx && apiEx.Response?.StatusCode == HttpStatusCode.Unauthorized)
-                {
-                    throw;
-                }
-
-                // The CTS is shared across attempts; once it fires, every
-                // retry re-throws instantly, so the delays are pure dead time.
-                if (ex is OperationCanceledException)
-                {
-                    throw;
-                }
-
-                var delayMs = (int)Math.Pow(2, attempt) * 1000;
-
-                if (_config.EnableDebugLogging)
-                {
-                    _pluginLog.Debug($"Retry attempt {attempt + 1}/{maxRetries} after {delayMs}ms delay. Error: {ex.Message}");
-                }
-
-                await Task.Delay(delayMs).ConfigureAwait(false);
-            }
-        }
-
-        return default;
     }
 
     private void RecordResponseTime(long milliseconds)
@@ -396,6 +411,8 @@ public class SpotifyPollingService : IDisposable
 
     private void RecordEvent(string kind, string? detail = null)
     {
+        if (Diagnostics.Enabled && kind != "pollOk") Diagnostics.Event($"spotify {kind} {detail}");
+
         lock (_statsLock)
         {
             _events.Enqueue(new PollEvent(DateTime.Now, kind, detail));
@@ -431,6 +448,7 @@ public class SpotifyPollingService : IDisposable
 
         var pause = RateLimitGate.Activate(e.RetryAfter, DateTime.Now);
         var message = $"Spotify rate limit hit (429). Pausing polling for {pause.TotalSeconds:0}s.";
+        LastError = $"Rate limited by Spotify, polling resumes in about {FormatPause(pause)}.";
 
         _pluginLog.Warning(e, message);
 
@@ -460,7 +478,7 @@ public class SpotifyPollingService : IDisposable
         {
             if (_config.RateLimitProtection) return false;
             _config.RateLimitProtection = true;
-            _config.Save();
+            _config.SaveWithoutRevisionBump();
             return true;
         });
 
@@ -474,6 +492,7 @@ public class SpotifyPollingService : IDisposable
 
     internal void RecordPollSuccess()
     {
+        LastError = null;
         if (!_rateLimitAnnounced) return;
 
         // First successful poll after an announced episode: close the loop in
@@ -497,12 +516,10 @@ public class SpotifyPollingService : IDisposable
     internal static bool ShouldAnnounceError(string message, string? lastMessage, DateTime lastAnnouncedAt, DateTime now, double cooldownMinutes)
         => message != lastMessage || now >= lastAnnouncedAt.AddMinutes(cooldownMinutes);
 
-    // resetClient defaults to false: a timeout or a 5xx says nothing about the
-    // token. Discarding the client for those forced a PKCE refresh on the next
-    // poll, rotating the single-use refresh token and adding traffic for a
-    // problem that was never token-related.
     private void HandleError(Exception? e, string message, bool resetClient = false)
     {
+        LastError = message;
+
         if (e != null)
         {
             _pluginLog.Warning(e, message);
@@ -523,9 +540,10 @@ public class SpotifyPollingService : IDisposable
 
         if (resetClient)
         {
-            ResetClient();
+            _spotify = null;
+            _nextRefreshAllowedAt = DateTime.UtcNow.AddSeconds(REFRESH_FAILURE_BACKOFF_SECONDS);
         }
     }
 
-    public void Dispose() => _refreshLock.Dispose();
+    public void Dispose() => _shutdown.Cancel();
 }

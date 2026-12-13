@@ -53,7 +53,7 @@ public class QueueTrackFromTitleTests
             new FakeResponse { StatusCode = HttpStatusCode.Unauthorized });
 
         var search = Substitute.For<ISearchClient>();
-        search.Item(Arg.Any<SearchRequest>()).Returns(_ => searchFails
+        search.Item(Arg.Any<SearchRequest>(), Arg.Any<CancellationToken>()).Returns(_ => searchFails
             ? throw unauthorized()
             : Task.FromResult(new SearchResponse
             {
@@ -61,7 +61,7 @@ public class QueueTrackFromTitleTests
             }));
 
         var player = Substitute.For<IPlayerClient>();
-        player.AddToQueue(Arg.Any<PlayerAddToQueueRequest>()).Returns(_ => queueFails
+        player.AddToQueue(Arg.Any<PlayerAddToQueueRequest>(), Arg.Any<CancellationToken>()).Returns(_ => queueFails
             ? throw unauthorized()
             : Task.FromResult(true));
 
@@ -87,7 +87,7 @@ public class QueueTrackFromTitleTests
             .QueueTrackFromTitleAsync("♪Song♪");
 
         await client.Player.Received(1).AddToQueue(
-            Arg.Is<PlayerAddToQueueRequest>(r => r.Uri == TrackUri));
+            Arg.Is<PlayerAddToQueueRequest>(r => r.Uri == TrackUri), Arg.Any<CancellationToken>());
         chatGui.Received(1).Print(
             Arg.Is<string>(s => s.Contains("Queued \"Song\"")),
             Arg.Any<string?>(), Arg.Any<ushort?>());
@@ -105,7 +105,7 @@ public class QueueTrackFromTitleTests
         await MakeQueueService(new Queue<ISpotifyClient>([stale, fresh]), chatGui)
             .QueueTrackFromTitleAsync("♪Song♪");
 
-        await fresh.Player.Received(1).AddToQueue(Arg.Any<PlayerAddToQueueRequest>());
+        await fresh.Player.Received(1).AddToQueue(Arg.Any<PlayerAddToQueueRequest>(), Arg.Any<CancellationToken>());
         chatGui.DidNotReceive().PrintError(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<ushort?>());
     }
 
@@ -121,7 +121,7 @@ public class QueueTrackFromTitleTests
         await MakeQueueService(new Queue<ISpotifyClient>([stale, fresh]), chatGui)
             .QueueTrackFromTitleAsync("♪Song♪");
 
-        await stale.Player.DidNotReceive().AddToQueue(Arg.Any<PlayerAddToQueueRequest>());
+        await stale.Player.DidNotReceive().AddToQueue(Arg.Any<PlayerAddToQueueRequest>(), Arg.Any<CancellationToken>());
         chatGui.Received(1).Print(
             Arg.Is<string>(s => s.Contains("Queued")),
             Arg.Any<string?>(), Arg.Any<ushort?>());
@@ -137,7 +137,7 @@ public class QueueTrackFromTitleTests
         await MakeQueueService(new Queue<ISpotifyClient>([stale, fresh]), chatGui)
             .QueueTrackFromTitleAsync("♪Song♪");
 
-        await fresh.Player.Received(1).AddToQueue(Arg.Any<PlayerAddToQueueRequest>());
+        await fresh.Player.Received(1).AddToQueue(Arg.Any<PlayerAddToQueueRequest>(), Arg.Any<CancellationToken>());
         chatGui.DidNotReceive().PrintError(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<ushort?>());
     }
 
@@ -157,6 +157,23 @@ public class QueueTrackFromTitleTests
     }
 
     [Fact]
+    public async Task WhileRateLimited_RefusesWithoutCallingSpotify()
+    {
+        var client = MakeClient();
+        var chatGui = Substitute.For<IChatGui>();
+        var polling = MakeSeamedService(new Queue<ISpotifyClient>([client]), chatGui);
+        polling.RateLimitGate.Activate(TimeSpan.FromMinutes(1), DateTime.Now);
+
+        await new TrackQueueService(polling, Substitute.For<IPluginLog>(), MakeChatNotifier(chatGui))
+            .QueueTrackFromTitleAsync("♪Song♪");
+
+        await client.Search.DidNotReceive().Item(Arg.Any<SearchRequest>(), Arg.Any<CancellationToken>());
+        chatGui.Received(1).PrintError(
+            Arg.Is<string>(s => s.Contains("rate limiting")),
+            Arg.Any<string?>(), Arg.Any<ushort?>());
+    }
+
+    [Fact]
     public async Task NoSearchResults_TellsTheUserAndDoesNotQueue()
     {
         var client = MakeClient(results: []);
@@ -165,7 +182,7 @@ public class QueueTrackFromTitleTests
         await MakeQueueService(new Queue<ISpotifyClient>([client]), chatGui)
             .QueueTrackFromTitleAsync("♪Nothing♪");
 
-        await client.Player.DidNotReceive().AddToQueue(Arg.Any<PlayerAddToQueueRequest>());
+        await client.Player.DidNotReceive().AddToQueue(Arg.Any<PlayerAddToQueueRequest>(), Arg.Any<CancellationToken>());
         chatGui.Received(1).Print(
             Arg.Is<string>(s => s.Contains("No track found for")),
             Arg.Any<string?>(), Arg.Any<ushort?>());
