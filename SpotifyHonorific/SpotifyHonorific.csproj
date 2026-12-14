@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
     <PropertyGroup>
-        <Version>1.20.2</Version>
+        <Version>1.21.0</Version>
         <Description>Update honorific title based on spotify activity</Description>
         <PackageProjectUrl>https://github.com/Valiice/SpotifyHonorific</PackageProjectUrl>
         <PackageLicenseExpression>AGPL-3.0-or-later</PackageLicenseExpression>
@@ -21,5 +21,10 @@
       <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
         <_Parameter1>SpotifyHonorific.Tests</_Parameter1>
       </AssemblyAttribute>
+    </ItemGroup>
+
+    <ItemGroup>
+        <EmbeddedResource Include="..\CHANGELOG.md" LogicalName="CHANGELOG.md" />
+        <EmbeddedResource Include="discord.png" LogicalName="discord.png" />
     </ItemGroup>
 </Project>

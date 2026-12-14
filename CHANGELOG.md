@@ -1,0 +1,36 @@
+# Changelog
+
+## 1.21.0 (2026-12-14)
+- New: A "What's new" window shows the changes once after each update.
+- New: Vali's Plugins now has a Discord for help, ideas and release news. Join from the Discord button in the header.
+- New: A setting to hide the Support and Discord buttons.
+
+## 1.20.2 (2026-12-14)
+- Fixed: With Hide title in duties on, your old song title could stay visible for the whole duty.
+
+## 1.20.1 (2026-12-13)
+- Improved: Removed the unused filter template box.
+
+## 1.20.0 (2026-12-13)
+- New: Optional "Hide title in duties" setting in the Account tab. While you are in a duty your title is removed and Spotify is not checked until you leave.
+- New: /spotifyhonorific on its own now opens the settings window.
+- Fixed: Your title no longer disappears after a teleport or zone change, including teleports within the same zone. It comes back as soon as the loading screen ends.
+- Improved: The settings window shows a red "Honorific missing" label when Honorific is not installed or enabled, and an amber "Spotify problem" label that explains what went wrong when you hover it.
+- Improved: Clearer messages when the Spotify login fails, Spotify is slow to answer, or Spotify rate limits a request.
+- Improved: Nearby Listening remembers a player's last song after they walk away, and pairs song and artist more reliably for titles that cycle between them.
+
+## 1.19.0 (2026-12-05)
+- New: Redesigned config and Nearby windows with a cleaner card look. The config window is still resizable and the title template editor now fills the spare space.
+- New: Config tabs can be dragged left and right to reorder them, and the order is saved.
+- New: Activity.ProgressMs template variable for the song's playback position, and the Live Preview now shows real song progress. Thanks to pearstopher for contributing this.
+- New: A "Debug trace" option in the Account tab for troubleshooting. It is off by default.
+- Improved: The Nearby list shows a player's song the same way through every phase of a cycling title, instead of flipping between track, artist and filler.
+- Improved: Queueing from Nearby no longer mixes the previous song with the new one right after a song change.
+- Improved: Players who are no longer nearby are greyed out in the Nearby list.
+- Improved: Configuration issues are shown as a single pill next to Enabled, so the window no longer jumps around.
+- Improved: Renaming the active config keeps it active, and configs with the same name no longer get confused.
+- Improved: Rainbow Mode now uses Honorific's own rainbow gradient instead of recolouring the title many times a second.
+- Improved: The config window does less work per frame.
+
+## 1.18.2 (2026-10-13)
+Maintenance release with no player-facing changes.
