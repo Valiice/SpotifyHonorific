@@ -2,8 +2,8 @@
   "Author": "Vali",
   "Name": "SpotifyHonorific",
   "InternalName": "SpotifyHonorific",
-  "Punchline": "Your Spotify song as an honorific",
-  "Description": "Update honorific title based on your currently playing Spotify track",
+  "Punchline": "Your Spotify song as an honorific.",
+  "Description": "Updates your honorific title based on your currently playing Spotify track.",
   "RepoUrl": "https://github.com/Valiice/SpotifyHonorific",
   "ApplicableVersion": "any",
   "Tags": [
