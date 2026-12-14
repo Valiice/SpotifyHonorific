@@ -9,6 +9,9 @@ using SpotifyHonorific.Windows;
 using SpotifyHonorific.Updaters;
 using SpotifyHonorific.Activities;
 using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 
 namespace SpotifyHonorific;
 
@@ -24,6 +27,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static INotificationManager NotificationManager { get; private set; } = null!;
     [PluginService] internal static IContextMenu ContextMenu { get; private set; } = null!;
     [PluginService] internal static ICondition Condition { get; private set; } = null!;
+    [PluginService] internal static ITextureProvider TextureProvider { get; private set; } = null!;
 
     private const string CommandName = "/spotifyhonorific";
     private const string CommandHelpMessage = $"Use {CommandName} to open the settings window, {CommandName} nearby to see nearby players' titles, or {CommandName} stats to view performance statistics.";
@@ -32,6 +36,7 @@ public sealed class Plugin : IDalamudPlugin
 
     public readonly WindowSystem WindowSystem = new("SpotifyHonorific");
     private ConfigWindow ConfigWindow { get; init; }
+    private ChangelogWindow ChangelogWindow { get; init; }
     private NearbyListeningWindow NearbyListeningWindow { get; init; }
     private Updater Updater { get; init; }
     private PlaybackState PlaybackState { get; init; }
@@ -42,6 +47,7 @@ public sealed class Plugin : IDalamudPlugin
     private SpotifyAuthenticator SpotifyAuthenticator { get; init; }
     private TrackQueueService TrackQueueService { get; init; }
     private NearbyTrackContextMenu NearbyTrackContextMenu { get; init; }
+    private DevBridge DevBridge { get; init; }
 
     public Plugin()
     {
@@ -66,11 +72,30 @@ public sealed class Plugin : IDalamudPlugin
         NearbyTrackContextMenu = new NearbyTrackContextMenu(ContextMenu, HonorificTitleReader, RecentTitleCache, TrackQueueService, PluginLog, ChatGui);
         SpotifyAuthenticator = new SpotifyAuthenticator(Config, PluginLog);
         var nearbyListeningView = new NearbyListeningView(NearbyTitleWatcher, RecentTitleCache, TrackQueueService, ChatGui);
+        var current = typeof(Plugin).Assembly.GetName().Version ?? new Version();
+        var all = LoadChangelog();
+        // Dev builds keep the csproj version, so notes for the next release would otherwise be hidden.
+        var releases = PluginInterface.IsDev ? all : Changelog.Shipped(all, current);
+        var seenUpTo = releases.Select(r => r.Version).Append(current).Max()!;
+        ChangelogWindow = new ChangelogWindow(releases, Config, () => MarkSeen(Config, seenUpTo));
         ConfigWindow = new ConfigWindow(Config, new(), Updater, SpotifyAuthenticator, SpotifyPollingService, PlaybackState, nearbyListeningView);
         NearbyListeningWindow = new NearbyListeningWindow(nearbyListeningView);
 
         WindowSystem.AddWindow(ConfigWindow);
         WindowSystem.AddWindow(NearbyListeningWindow);
+        WindowSystem.AddWindow(ChangelogWindow);
+
+        var unseen = Changelog.Unseen(releases, Config.LastSeenVersion, freshInstall: PluginInterface.Reason == PluginLoadReason.Installer);
+        Diagnostics.Event($"changelog: last seen {Config.LastSeenVersion ?? "none"}, running {current}, {releases.Count} releases, {unseen.Count} unseen, load reason {PluginInterface.Reason}");
+        if (unseen.Count > 0)
+        {
+            ChangelogWindow.Show(unseen);
+        }
+        else
+        {
+            MarkSeen(Config, seenUpTo);
+        }
+
         CommandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
         {
             HelpMessage = CommandHelpMessage
@@ -79,10 +104,25 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.Draw += DrawUI;
         PluginInterface.UiBuilder.OpenConfigUi += ToggleConfigUI;
         PluginInterface.UiBuilder.OpenMainUi += ToggleConfigUI;
+
+        DevBridge = new DevBridge(
+            "SpotifyHonorific",
+            DevState,
+            new Dictionary<string, Action>
+            {
+                ["open"] = () => ConfigWindow.IsOpen = true,
+                ["close"] = () => ConfigWindow.IsOpen = false,
+                ["changelog"] = () => ChangelogWindow.Show([]),
+                ["close-changelog"] = () => ChangelogWindow.IsOpen = false,
+                ["discord-reset"] = () => Config.DiscordNoticeDismissed = false,
+                ["trace-on"] = () => Diagnostics.Enabled = true,
+                ["trace-off"] = () => Diagnostics.Enabled = false,
+            });
     }
 
     public void Dispose()
     {
+        DevBridge.Dispose();
         PluginInterface.UiBuilder.Draw -= DrawUI;
         PluginInterface.UiBuilder.OpenConfigUi -= ToggleConfigUI;
         PluginInterface.UiBuilder.OpenMainUi -= ToggleConfigUI;
@@ -116,6 +156,41 @@ public sealed class Plugin : IDalamudPlugin
         {
             ChatGui.Print(CommandHelpMessage);
         }
+    }
+
+    private object DevState() => new
+    {
+        windowOpen = ConfigWindow.IsOpen,
+        changelogOpen = ChangelogWindow.IsOpen,
+        lastSeen = Config.LastSeenVersion,
+        discordDismissed = Config.DiscordNoticeDismissed,
+        showHeaderLinks = Config.ShowHeaderLinks,
+        trace = Diagnostics.Enabled,
+    };
+
+    private static IReadOnlyList<Release> LoadChangelog()
+    {
+        using var stream = typeof(Plugin).Assembly.GetManifestResourceStream("CHANGELOG.md");
+        if (stream is null)
+        {
+            return [];
+        }
+
+        using var reader = new StreamReader(stream);
+        return Changelog.Parse(reader.ReadToEnd());
+    }
+
+    private static void MarkSeen(Config config, Version seen)
+    {
+        var version = seen.ToString();
+        if (config.LastSeenVersion == version)
+        {
+            return;
+        }
+
+        config.LastSeenVersion = version;
+        config.Save();
+        Diagnostics.Event($"changelog seen up to {version}");
     }
 
     private void DrawUI() => WindowSystem.Draw();

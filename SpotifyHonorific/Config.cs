@@ -45,6 +45,12 @@ public class Config : IPluginConfiguration
 
     public bool PauseInDuties { get; set; }
 
+    public string? LastSeenVersion { get; set; }
+
+    public bool DiscordNoticeDismissed { get; set; }
+
+    public bool ShowHeaderLinks { get; set; } = true;
+
     public string ActiveConfigId { get; set; } = string.Empty;
 
     // Configs saved before ids existed name the active config instead. Read once on load, never written back.

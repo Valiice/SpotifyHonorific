@@ -116,8 +116,19 @@ public class ConfigWindow : Window
         using var style = Theme.PanelStyle();
 
         var open = IsOpen;
-        var showAccount = Theme.Header(Title, ref open, CloseHint);
+        var showAccount = Theme.Header(Title, ref open, CloseHint, Config.ShowHeaderLinks);
         IsOpen = open;
+
+        if (!Config.DiscordNoticeDismissed)
+        {
+            DiscordNotice.Draw(
+                Config,
+                "We now have a Discord!",
+                "Help, ideas and release news for all of Vali's plugins.",
+                "Join",
+                ImGui.GetContentRegionAvail().X,
+                markNew: false);
+        }
 
         DrawPersistentHeader();
         DrawValidationErrors();
@@ -259,6 +270,14 @@ public class ConfigWindow : Window
         }
 
         ImGui.Spacing();
+        var showHeaderLinks = Config.ShowHeaderLinks;
+        if (DrawToggle("Show Support and Discord buttons##showHeaderLinks", ref showHeaderLinks, "Shows the Ko-fi Support and Discord buttons in the window header."))
+        {
+            Config.ShowHeaderLinks = showHeaderLinks;
+            Config.Save();
+        }
+
+        ImGui.Spacing();
         var isSupporter = Config.IsHonorificSupporter;
         if (DrawToggle("Supporter##supporter", ref isSupporter, "Tick this if you support Honorific on Ko-fi.\nUnlocks gradient glow styles (supporter-only feature in Honorific)."))
         {
@@ -273,6 +292,7 @@ public class ConfigWindow : Window
             Config.RateLimitProtection = rateLimitProtection;
             Config.Save();
         }
+
 
         ImGui.Spacing();
         DrawNerdStats();

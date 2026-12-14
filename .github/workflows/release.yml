@@ -68,6 +68,20 @@ jobs:
       - name: Generate Changelog
         run: |
           TAG="${{ needs.prepare.outputs.tag_name }}"
+          # Notes come from the CHANGELOG.md section for this version, the same text the plugin shows in game.
+          if [ -f CHANGELOG.md ]; then
+            awk -v want="${{ needs.prepare.outputs.version }}" '
+              function norm(v,  parts) { sub(/^v/, "", v); while (split(v, parts, ".") < 4) v = v ".0"; return v }
+              { sub(/\r$/, "") }
+              /^## / { if (found) exit; found = norm($2) == norm(want); next }
+              found && /^[[:space:]]*$/ { blanks++; next }
+              found { if (printed) while (blanks-- > 0) print ""; blanks = 0; print; printed = 1 }
+            ' CHANGELOG.md > changelog.txt
+          fi
+          if [ -s changelog.txt ]; then
+            exit 0
+          fi
+          echo "::warning::CHANGELOG.md has no section for $TAG, so the in-game changelog will not list this release."
           # Use the tag if it exists as a git ref, otherwise use HEAD (workflow_dispatch)
           REF=$(git rev-parse --verify "$TAG" 2>/dev/null || echo "HEAD")
           PREV_TAG=$(git describe --tags --abbrev=0 "$REF^" 2>/dev/null || true)
