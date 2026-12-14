@@ -74,6 +74,7 @@ public partial class Updater : IDisposable
     private string? _currentTrackId;
     private string? _lastRenderedTitle;
     private bool _titleShown;
+    private bool _clearDeferred;
     private bool _hasLoggedAfk;
     private double _authNotificationTimer;
     private double _musicOffSeconds;
@@ -213,6 +214,12 @@ public partial class Updater : IDisposable
             Diagnostics.Event(
                 $"load finished: flag={flag} titleShown={_titleShown} pending={_titleState.UpdateAction != null} " +
                 $"localPlayer={_objectTable.LocalPlayer != null} lastTitle='{_lastRenderedTitle}'");
+        }
+        if (_clearDeferred)
+        {
+            Diagnostics.Event("load finished, retrying deferred title clear");
+            ClearHonorificTitle();
+            return;
         }
         _titleState.ForceResend();
         _renderTimer = TEXT_RENDER_INTERVAL_SECONDS; // pre-charge so the re-send lands on the next frame
@@ -561,6 +568,7 @@ public partial class Updater : IDisposable
         _setCharacterTitleSubscriber.InvokeAction(0, serializedData);
         _titleState.LastSentJson = serializedData;
         _titleShown = true;
+        _clearDeferred = false;
         if (Diagnostics.Enabled)
         {
             Diagnostics.Event($"title sent: '{title}' localPlayer={_objectTable.LocalPlayer != null}");
@@ -625,6 +633,14 @@ public partial class Updater : IDisposable
 
     private void ClearHonorificTitle()
     {
+        // Honorific ignores a clear for a character missing from the object table, so keep it owed until the load ends.
+        if (_objectTable.LocalPlayer == null)
+        {
+            _clearDeferred = true;
+            Diagnostics.Event("title clear deferred: local player not loaded");
+            return;
+        }
+        _clearDeferred = false;
         _titleShown = false;
         try
         {
