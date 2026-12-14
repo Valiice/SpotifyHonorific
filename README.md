@@ -141,6 +141,12 @@ Alternates between the song name (10 seconds) and the artist name (10 seconds), 
 
 Originally based on [DiscordActivityHonorific](https://github.com/anya-hichu/DiscordActivityHonorific) by anya-hichu — the codebase has since been almost entirely rewritten, but that project was the starting point and inspiration.
 
+## Help and support
+
+Questions, bug reports and ideas are welcome on Discord: [join Vali's Plugins](https://discord.gg/wyyashUwBF).
+
+The plugin is free and stays free. If you want to say thanks, you can [buy me a coffee on Ko-fi](https://ko-fi.com/valiice). A donation is only a thank-you and buys nothing extra.
+
 ## License & Copyright
 
 Copyright © 2024–2026 Valiice
