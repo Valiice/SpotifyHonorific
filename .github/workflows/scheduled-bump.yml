@@ -38,13 +38,14 @@ jobs:
             git log $LOG_RANGE --pretty="%s" | 
             grep -i "dependabot/" | 
             grep -vi "dependabot/github_actions" | 
+            grep -viE "dependabot/nuget/[^/]*\.Tests/" |
             wc -l
           )
           
           echo "Found $DEPENDABOT_UPDATES code dependency updates."
 
           if [ "$DEPENDABOT_UPDATES" -eq 0 ]; then
-            echo "No Dependabot code merges found (Manual commits & Action updates are ignored). Skipping release."
+            echo "No Dependabot code merges found (Manual commits, Action and test project updates are ignored). Skipping release."
             echo "should_release=false" >> $GITHUB_OUTPUT
             exit 0
           fi
