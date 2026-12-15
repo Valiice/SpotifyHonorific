@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.21.1 (2026-12-15)
+- Fixed: Spotify login now works on Linux setups where the browser does not open or the page after login does not load. While the login is waiting you can copy the login link, then paste the address your browser ended on to finish.
+- Improved: The login now waits up to 5 minutes instead of 1, and can be cancelled.
+
 ## 1.21.0 (2026-12-14)
 - New: A "What's new" window shows the changes once after each update.
 - New: Vali's Plugins now has a Discord for help, ideas and release news. Join from the Discord button in the header.

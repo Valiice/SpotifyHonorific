@@ -37,6 +37,10 @@ public class ConfigWindow : Window
         "3. Copy the redirect URI (button above) into the app's Redirect URIs, click Add, then Save.\n" +
         "4. Paste the app's Client ID here.\n" +
         "5. Click 'Authenticate with Spotify' to log in.";
+    private const int PASTED_URL_MAX_LENGTH = 2048;
+    private const string LoginFallbackHint =
+        "Browser did not open? Copy the login link into your browser.\n" +
+        "Page after login did not load? Paste its full address below.";
     private const string AuthFailedMessage =
         "Login did not finish. Check that the Client ID is right and that the redirect URI is saved in your Spotify app, then try again.";
 
@@ -82,6 +86,8 @@ public class ConfigWindow : Window
     private bool _pendingSave;
     private bool _authInProgress;
     private bool _authFailed;
+    private string _pastedCallbackUrl = string.Empty;
+    private bool _pasteRejected;
     private string _nerdStatsCache = string.Empty;
     private DateTime _nerdStatsBuiltAt = DateTime.MinValue;
 
@@ -450,9 +456,44 @@ public class ConfigWindow : Window
         ImGui.SameLine();
         DrawAuthenticationState();
 
+        if (_authInProgress)
+        {
+            DrawLoginFallback();
+        }
+
         if (_authFailed)
         {
             ImGuiHelper.TextWarning(AuthFailedMessage);
+        }
+    }
+
+    private void DrawLoginFallback()
+    {
+        ImGui.TextColored(Theme.Muted, LoginFallbackHint);
+
+        var loginUrl = SpotifyAuthenticator.LoginUrl;
+        using (ImRaii.Disabled(loginUrl == null))
+        {
+            if (ImGui.Button("Copy login link") && loginUrl != null)
+            {
+                ImGui.SetClipboardText(loginUrl);
+            }
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("Cancel login"))
+        {
+            SpotifyAuthenticator.Cancel();
+        }
+
+        ImGui.InputTextWithHint("##pastedCallback", "http://127.0.0.1:5000/callback?code=...", ref _pastedCallbackUrl, PASTED_URL_MAX_LENGTH);
+        ImGui.SameLine();
+        if (ImGui.Button("Submit"))
+        {
+            _pasteRejected = !SpotifyAuthenticator.SubmitPastedUrl(_pastedCallbackUrl);
+        }
+        if (_pasteRejected)
+        {
+            ImGuiHelper.TextWarning("That address has no login code. Copy the full address from the browser's address bar.");
         }
     }
 
@@ -850,6 +891,8 @@ public class ConfigWindow : Window
     {
         _authInProgress = true;
         _authFailed = false;
+        _pasteRejected = false;
+        _pastedCallbackUrl = string.Empty;
         try
         {
             var success = await SpotifyAuthenticator.AuthenticateAsync().ConfigureAwait(false);

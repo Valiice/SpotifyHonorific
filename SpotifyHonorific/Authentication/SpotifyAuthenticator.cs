@@ -1,10 +1,8 @@
 using Dalamud.Plugin.Services;
+using Dalamud.Utility;
 using SpotifyAPI.Web;
-using SpotifyAPI.Web.Auth;
-using SpotifyHonorific.Utils;
+using SpotifyHonorific.Core;
 using System;
-using System.Net;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -12,19 +10,41 @@ namespace SpotifyHonorific.Authentication;
 
 public class SpotifyAuthenticator : IDisposable
 {
-    private const int AUTH_TIMEOUT_MINUTES = 1;
+    private const int AUTH_TIMEOUT_MINUTES = 5;
     private static readonly Uri ServerUri = new("http://127.0.0.1:5000");
     private const string CallbackPath = "callback";
     public const string RedirectUri = "http://127.0.0.1:5000/" + CallbackPath;
 
     private readonly Config _config;
     private readonly IPluginLog _pluginLog;
-    private PKCECallbackActivator? _authServer;
+    private AuthCodeReceiver? _receiver;
+    private CancellationTokenSource? _cancel;
 
     public SpotifyAuthenticator(Config config, IPluginLog pluginLog)
     {
         _config = config;
         _pluginLog = pluginLog;
+    }
+
+    public string? LoginUrl { get; private set; }
+
+    public bool SubmitPastedUrl(string pasted)
+    {
+        var accepted = _receiver?.SubmitPastedUrl(pasted) ?? false;
+        Diagnostics.Event($"auth pasted url accepted={accepted}");
+        return accepted;
+    }
+
+    public void Cancel()
+    {
+        try
+        {
+            _cancel?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Login finished on another thread at the same moment.
+        }
     }
 
     public async Task<bool> AuthenticateAsync()
@@ -35,40 +55,38 @@ public class SpotifyAuthenticator : IDisposable
             return false;
         }
 
+        Cleanup();
+        _cancel = new CancellationTokenSource(TimeSpan.FromMinutes(AUTH_TIMEOUT_MINUTES));
+        _receiver = new AuthCodeReceiver(ServerUri, CallbackPath);
         try
         {
-            _authServer?.Dispose();
-            _authServer = new PKCECallbackActivator(ServerUri, CallbackPath);
-
-            await _authServer.Start().ConfigureAwait(false);
+            _receiver.Start();
+            if (_receiver.ListenerError != null)
+            {
+                _pluginLog.Warning(_receiver.ListenerError, "Could not start the login listener; waiting for a pasted URL instead.");
+            }
+            Diagnostics.Event($"auth start listener={(_receiver.ListenerError == null ? "ok" : _receiver.ListenerError.Message)}");
 
             var (verifier, challenge) = PKCEUtil.GenerateCodes();
-            var loginRequest = new LoginRequest(_authServer.RedirectUri, _config.SpotifyClientId, LoginRequest.ResponseType.Code)
+            var loginRequest = new LoginRequest(_receiver.RedirectUri, _config.SpotifyClientId, LoginRequest.ResponseType.Code)
             {
                 CodeChallenge = challenge,
                 CodeChallengeMethod = "S256",
                 Scope = [Scopes.UserReadCurrentlyPlaying, Scopes.UserReadPlaybackState, Scopes.UserModifyPlaybackState]
             };
+            LoginUrl = loginRequest.ToUri().ToString();
+            Util.OpenLink(LoginUrl);
 
-            BrowserUtil.Open(loginRequest.ToUri());
-
-            using var timeoutCts = new CancellationTokenSource(TimeSpan.FromMinutes(AUTH_TIMEOUT_MINUTES));
-            var context = await _authServer.ReceiveContext(timeoutCts.Token).ConfigureAwait(false);
-
-            var code = context.Request.QueryString["code"];
-            if (string.IsNullOrEmpty(code))
+            var code = await _receiver.WaitForCodeAsync(_cancel.Token).ConfigureAwait(false);
+            Diagnostics.Event($"auth code from={_receiver.CodeSource} received={code != null}");
+            if (code == null)
             {
-                RespondToBrowser(context, 400,
-                    "<html><body><h2>Spotify login failed</h2><p>No authorization code received. Close this tab and try again in the game.</p></body></html>");
                 _pluginLog.Error("Spotify auth failed: No code received.");
                 return false;
             }
 
-            RespondToBrowser(context, 200,
-                "<html><body><h2>Spotify login received</h2><p>You can close this tab and return to the game.</p></body></html>");
-
             var tokenResponse = await new OAuthClient().RequestToken(
-                new PKCETokenRequest(_config.SpotifyClientId, code, _authServer.RedirectUri, verifier)
+                new PKCETokenRequest(_config.SpotifyClientId, code, _receiver.RedirectUri, verifier)
             ).ConfigureAwait(false);
 
             _config.WithLock(() =>
@@ -83,43 +101,30 @@ public class SpotifyAuthenticator : IDisposable
         }
         catch (OperationCanceledException)
         {
-            _pluginLog.Warning("Spotify authentication timed out.");
+            _pluginLog.Warning("Spotify authentication timed out or was cancelled.");
+            Diagnostics.Event("auth cancelled or timed out");
             return false;
         }
         catch (Exception e)
         {
-            _pluginLog.Error(e, "Spotify authentication failed");
+            Diagnostics.Error(e, "Spotify authentication failed");
             return false;
         }
         finally
         {
-            _authServer?.Dispose();
-            _authServer = null;
+            Cleanup();
         }
     }
 
-    private void RespondToBrowser(HttpListenerContext context, int statusCode, string html)
+    private void Cleanup()
     {
-        try
-        {
-            var buffer = Encoding.UTF8.GetBytes(html);
-            context.Response.StatusCode = statusCode;
-            context.Response.ContentType = "text/html; charset=utf-8";
-            context.Response.ContentLength64 = buffer.Length;
-            context.Response.OutputStream.Write(buffer, 0, buffer.Length);
-            context.Response.Close();
-        }
-        catch (Exception e)
-        {
-            // The browser may have gone away; a failed response page must
-            // not fail the authentication itself.
-            _pluginLog.Warning(e, "Could not write OAuth callback response to the browser.");
-        }
+        LoginUrl = null;
+        Cancel();
+        _receiver?.Dispose();
+        _receiver = null;
+        _cancel?.Dispose();
+        _cancel = null;
     }
 
-    public void Dispose()
-    {
-        _authServer?.Dispose();
-        _authServer = null;
-    }
+    public void Dispose() => Cleanup();
 }
