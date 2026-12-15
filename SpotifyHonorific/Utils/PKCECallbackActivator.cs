@@ -12,7 +12,7 @@ public sealed class PKCECallbackActivator : IDisposable
     private readonly CancellationTokenSource _cancelTokenSource;
 
     public Uri RedirectUri { get; }
-    public string CallbackPath { get; }
+    private string CallbackPath { get; }
 
     public PKCECallbackActivator(Uri serverUri, string callbackPath)
     {
@@ -30,30 +30,11 @@ public sealed class PKCECallbackActivator : IDisposable
         _cancelTokenSource = new CancellationTokenSource();
     }
 
-    public Task Start()
+    public void Start()
     {
-        if (_httpListener.IsListening)
-        {
-            return Task.CompletedTask;
-        }
-
-        try
+        if (!_httpListener.IsListening)
         {
             _httpListener.Start();
-        }
-        catch (HttpListenerException ex)
-        {
-            throw new Exception("HTTP Listener could not be started", ex);
-        }
-
-        return Task.CompletedTask;
-    }
-
-    public void Stop()
-    {
-        if (_httpListener.IsListening)
-        {
-            _httpListener.Stop();
         }
     }
 
