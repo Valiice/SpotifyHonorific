@@ -117,8 +117,7 @@ public class SpotifyPollingService : IDisposable
 
         try
         {
-            using var clientCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
-            clientCts.CancelAfter(TOKEN_REFRESH_TIMEOUT_MS);
+            using var clientCts = CreateRequestCancellation();
             var spotify = await GetSpotifyClientAsync(clientCts.Token).ConfigureAwait(false);
 
             if (spotify == null)
@@ -205,8 +204,7 @@ public class SpotifyPollingService : IDisposable
         {
             RecordAuthRetry();
 
-            using var refreshCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
-            refreshCts.CancelAfter(TOKEN_REFRESH_TIMEOUT_MS);
+            using var refreshCts = CreateRequestCancellation();
             var refreshed = await GetSpotifyClientAsync(refreshCts.Token, rejectedClient: client).ConfigureAwait(false);
             if (refreshed == null)
             {
@@ -278,12 +276,9 @@ public class SpotifyPollingService : IDisposable
         return cts;
     }
 
-    public async Task<ISpotifyClient?> GetAuthenticatedClientAsync(CancellationToken cancellationToken = default)
-    {
-        using var clientCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
-        clientCts.CancelAfter(TOKEN_REFRESH_TIMEOUT_MS);
-        return await GetSpotifyClientAsync(clientCts.Token).ConfigureAwait(false);
-    }
+    // Callers pass a token from CreateRequestCancellation, which already carries the shutdown and the timeout.
+    public Task<ISpotifyClient?> GetAuthenticatedClientAsync(CancellationToken cancellationToken = default)
+        => GetSpotifyClientAsync(cancellationToken);
 
     private async Task<ISpotifyClient?> GetSpotifyClientAsync(CancellationToken cancellationToken, ISpotifyClient? rejectedClient = null)
     {
@@ -355,15 +350,7 @@ public class SpotifyPollingService : IDisposable
             _spotify = null;
             return null;
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (APITooManyRequestsException)
-        {
-            throw;
-        }
-        catch (Exception e)
+        catch (Exception e) when (e is not (OperationCanceledException or APITooManyRequestsException))
         {
             RecordEvent("refreshFailed", e.GetType().Name);
             _pluginLog.Warning(e, $"Could not refresh the Spotify token, trying again in {REFRESH_FAILURE_BACKOFF_SECONDS}s.");

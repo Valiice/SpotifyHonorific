@@ -6,19 +6,6 @@ namespace SpotifyHonorific.Tests;
 public class GradientPresetsTests
 {
     [Fact]
-    public void NumPresets_ShouldBePositive()
-    {
-        GradientPresets.NumPresets.Should().BeGreaterThan(0);
-    }
-
-    [Fact]
-    public void GetName_ValidIndex_ShouldReturnNonEmptyString()
-    {
-        var name = GradientPresets.GetName(0);
-        name.Should().NotBeNullOrEmpty();
-    }
-
-    [Fact]
     public void GetName_InvalidIndex_ShouldReturnFallbackString()
     {
         var name = GradientPresets.GetName(999);

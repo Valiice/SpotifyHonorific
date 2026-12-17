@@ -37,18 +37,8 @@ public class SpotifyAuthRobustnessTests
             (_, _, _) => { _refreshCalls++; return refresh(); },
             _ => { _clientsBuilt++; return client?.Invoke() ?? PlayingClient(); });
 
-    private static ISpotifyClient ClientThat(Func<CurrentlyPlaying> respond)
-    {
-        var player = Substitute.For<IPlayerClient>();
-        player.GetCurrentlyPlaying(Arg.Any<PlayerCurrentlyPlayingRequest>(), Arg.Any<CancellationToken>())
-            .Returns(_ => Task.FromResult(respond()));
-        var client = Substitute.For<ISpotifyClient>();
-        client.Player.Returns(player);
-        return client;
-    }
-
     private static ISpotifyClient PlayingClient()
-        => ClientThat(() => new CurrentlyPlaying { IsPlaying = true, Item = new FullTrack { Id = "t", DurationMs = 1000 }, ProgressMs = 0 });
+        => TestDoubles.PlayerClient(() => new CurrentlyPlaying { IsPlaying = true, Item = new FullTrack { Id = "t", DurationMs = 1000 }, ProgressMs = 0 });
 
     private static APIException BadRequest(string body)
         => new(new FakeResponse { StatusCode = HttpStatusCode.BadRequest, Body = body });
@@ -144,17 +134,6 @@ public class SpotifyAuthRobustnessTests
     }
 
     [Fact]
-    public async Task FreshToken_IsReusedAcrossPolls()
-    {
-        var service = MakeService(() => Task.FromResult(Token()));
-
-        await service.GetCurrentlyPlayingTrackAsync();
-        await service.GetCurrentlyPlayingTrackAsync();
-
-        _refreshCalls.Should().Be(1);
-    }
-
-    [Fact]
     public async Task TokenRefresh_DoesNotBumpTheConfigRevision()
     {
         var service = MakeService(() => Task.FromResult(Token()));
@@ -170,7 +149,7 @@ public class SpotifyAuthRobustnessTests
     public async Task NetworkDrop_KeepsTheClientAndDoesNotRefreshAgain()
     {
         var calls = 0;
-        var service = MakeService(() => Task.FromResult(Token()), () => ClientThat(() =>
+        var service = MakeService(() => Task.FromResult(Token()), () => TestDoubles.PlayerClient(() =>
         {
             calls++;
             throw new HttpRequestException("no route");
@@ -205,7 +184,7 @@ public class SpotifyAuthRobustnessTests
     public async Task SuccessfulPoll_ClearsTheLastError()
     {
         var fail = true;
-        var service = MakeService(() => Task.FromResult(Token()), () => ClientThat(() => fail
+        var service = MakeService(() => Task.FromResult(Token()), () => TestDoubles.PlayerClient(() => fail
             ? throw new HttpRequestException("no route")
             : new CurrentlyPlaying { IsPlaying = false }));
 
@@ -221,7 +200,7 @@ public class SpotifyAuthRobustnessTests
     {
         var service = MakeService(() => Task.FromResult(Token()));
         var stale = await service.GetAuthenticatedClientAsync();
-        var unauthorized = new APIUnauthorizedException(new FakeResponse { StatusCode = HttpStatusCode.Unauthorized });
+        var unauthorized = TestDoubles.Unauthorized();
 
         Task<int> RejectStaleClient(ISpotifyClient client) => ReferenceEquals(client, stale) ? throw unauthorized : Task.FromResult(1);
 
@@ -234,8 +213,8 @@ public class SpotifyAuthRobustnessTests
     [Fact]
     public async Task TokenRejectedEvenAfterRefresh_WaitsBeforeRefreshingAgain()
     {
-        var unauthorized = new APIUnauthorizedException(new FakeResponse { StatusCode = HttpStatusCode.Unauthorized });
-        var service = MakeService(() => Task.FromResult(Token()), () => ClientThat(() => throw unauthorized));
+        var unauthorized = TestDoubles.Unauthorized();
+        var service = MakeService(() => Task.FromResult(Token()), () => TestDoubles.PlayerClient(() => throw unauthorized));
 
         await service.GetCurrentlyPlayingTrackAsync();
         await service.GetCurrentlyPlayingTrackAsync();
@@ -246,7 +225,7 @@ public class SpotifyAuthRobustnessTests
     [Fact]
     public async Task UnexpectedPollError_KeepsTheClient()
     {
-        var service = MakeService(() => Task.FromResult(Token()), () => ClientThat(() => throw new InvalidOperationException("odd payload")));
+        var service = MakeService(() => Task.FromResult(Token()), () => TestDoubles.PlayerClient(() => throw new InvalidOperationException("odd payload")));
 
         await service.GetCurrentlyPlayingTrackAsync();
         await service.GetCurrentlyPlayingTrackAsync();

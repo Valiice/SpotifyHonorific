@@ -3,6 +3,7 @@ using SpotifyHonorific.Activities;
 using SpotifyHonorific.Core;
 using SpotifyHonorific.Utils;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace SpotifyHonorific.Configuration;
 
@@ -40,7 +41,7 @@ public static class ConfigValidator
     private static void ValidateLocalMediaFields(Config config, List<string> errors)
     {
         if (!config.UsesLocalMedia) return;
-        var active = ValidationHelper.FindActiveConfig(config.ActivityConfigs, config.ActiveConfigId);
+        var active = config.ActiveConfig();
         if (active == null) return;
 
         var warning = LocalMediaTemplateCheck.EmptyFieldsWarning(active.TitleTemplate);
@@ -84,14 +85,19 @@ public static class ConfigValidator
 
     private static void ValidateColors(ActivityConfig config, string prefix, List<string> errors)
     {
-        if (config.Color.HasValue && !ValidationHelper.IsValidNormalizedRgb(config.Color.Value))
+        if (config.Color.HasValue && !IsValidNormalizedRgb(config.Color.Value))
         {
             errors.Add($"{prefix}: Color values must be between 0 and 1 (RGB normalized).");
         }
 
-        if (config.Glow.HasValue && !ValidationHelper.IsValidNormalizedRgb(config.Glow.Value))
+        if (config.Glow.HasValue && !IsValidNormalizedRgb(config.Glow.Value))
         {
             errors.Add($"{prefix}: Glow values must be between 0 and 1 (RGB normalized).");
         }
     }
+
+    private static bool IsValidNormalizedRgb(Vector3 color)
+        => color.X >= 0 && color.X <= 1 &&
+           color.Y >= 0 && color.Y <= 1 &&
+           color.Z >= 0 && color.Z <= 1;
 }

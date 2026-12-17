@@ -2,7 +2,6 @@ using Dalamud.Configuration;
 using Dalamud.Plugin;
 using Newtonsoft.Json;
 using SpotifyHonorific.Activities;
-using SpotifyHonorific.Utils;
 using System;
 using System.Collections.Generic;
 using System.Runtime.Serialization;
@@ -167,11 +166,19 @@ public class Config : IPluginConfiguration
         }
     }
 
-    private void KeepActiveConfigValid()
+    public int ActiveConfigIndex()
     {
-        if (ValidationHelper.ConfigExists(ActivityConfigs, ActiveConfigId)) return;
-        ActiveConfigId = ActivityConfigs.Count > 0 ? ActivityConfigs[0].Id : string.Empty;
+        for (var i = 0; i < ActivityConfigs.Count; i++)
+        {
+            if (ActivityConfigs[i].Id == ActiveConfigId) return i;
+        }
+
+        return 0;
     }
+
+    public ActivityConfig? ActiveConfig() => ActivityConfigs.Count == 0 ? null : ActivityConfigs[ActiveConfigIndex()];
+
+    private void KeepActiveConfigValid() => ActiveConfigId = ActiveConfig()?.Id ?? string.Empty;
 
     public T WithLock<T>(Func<T> action)
     {

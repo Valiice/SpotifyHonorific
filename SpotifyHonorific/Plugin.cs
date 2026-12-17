@@ -39,13 +39,9 @@ public sealed class Plugin : IDalamudPlugin
     private ChangelogWindow ChangelogWindow { get; init; }
     private NearbyListeningWindow NearbyListeningWindow { get; init; }
     private Updater Updater { get; init; }
-    private PlaybackState PlaybackState { get; init; }
     private NearbyTitleWatcher NearbyTitleWatcher { get; init; }
-    private RecentTitleCache RecentTitleCache { get; init; }
     private SpotifyPollingService SpotifyPollingService { get; init; }
-    private HonorificTitleReader HonorificTitleReader { get; init; }
     private SpotifyAuthenticator SpotifyAuthenticator { get; init; }
-    private TrackQueueService TrackQueueService { get; init; }
     private NearbyTrackContextMenu NearbyTrackContextMenu { get; init; }
     private DevBridge DevBridge { get; init; }
 
@@ -55,24 +51,24 @@ public sealed class Plugin : IDalamudPlugin
         Config.Initialize(PluginInterface);
         Diagnostics.Start(Config.DebugTrace);
 
-        PlaybackState = new PlaybackState();
-        HonorificTitleReader = new HonorificTitleReader(PluginInterface, PluginLog);
-        RecentTitleCache = new RecentTitleCache();
-        NearbyTitleWatcher = new NearbyTitleWatcher(Framework, ObjectTable, HonorificTitleReader, RecentTitleCache);
+        var playbackState = new PlaybackState();
+        var honorificTitleReader = new HonorificTitleReader(PluginInterface, PluginLog);
+        var recentTitleCache = new RecentTitleCache();
+        NearbyTitleWatcher = new NearbyTitleWatcher(Framework, ObjectTable, honorificTitleReader, recentTitleCache);
         var chatNotifier = new ChatNotifier(ChatGui, Framework);
         SpotifyPollingService = new SpotifyPollingService(Config, PluginLog, chatNotifier);
-        Updater = new(ChatGui, Config, Framework, PluginInterface, PluginLog, ClientState, ObjectTable, Condition, PlaybackState, NotificationManager, NearbyTitleWatcher, SpotifyPollingService);
-        TrackQueueService = new TrackQueueService(SpotifyPollingService, PluginLog, chatNotifier);
-        NearbyTrackContextMenu = new NearbyTrackContextMenu(ContextMenu, HonorificTitleReader, RecentTitleCache, TrackQueueService);
+        Updater = new(ChatGui, Config, Framework, PluginInterface, PluginLog, ClientState, ObjectTable, Condition, playbackState, NotificationManager, NearbyTitleWatcher, SpotifyPollingService);
+        var trackQueueService = new TrackQueueService(SpotifyPollingService, PluginLog, chatNotifier);
+        NearbyTrackContextMenu = new NearbyTrackContextMenu(ContextMenu, honorificTitleReader, recentTitleCache, trackQueueService);
         SpotifyAuthenticator = new SpotifyAuthenticator(Config, PluginLog);
-        var nearbyListeningView = new NearbyListeningView(NearbyTitleWatcher, RecentTitleCache, TrackQueueService);
+        var nearbyListeningView = new NearbyListeningView(NearbyTitleWatcher, recentTitleCache, trackQueueService);
         var current = typeof(Plugin).Assembly.GetName().Version ?? new Version();
         var all = LoadChangelog();
         // Dev builds keep the csproj version, so notes for the next release would otherwise be hidden.
         var releases = PluginInterface.IsDev ? all : Changelog.Shipped(all, current);
         var seenUpTo = releases.Select(r => r.Version).Append(current).Max()!;
         ChangelogWindow = new ChangelogWindow(releases, Config, () => MarkSeen(Config, seenUpTo));
-        ConfigWindow = new ConfigWindow(Config, new(), Updater, SpotifyAuthenticator, SpotifyPollingService, PlaybackState, nearbyListeningView, ChatGui);
+        ConfigWindow = new ConfigWindow(Config, Updater, SpotifyAuthenticator, SpotifyPollingService, playbackState, nearbyListeningView, ChatGui);
         NearbyListeningWindow = new NearbyListeningWindow(nearbyListeningView);
 
         WindowSystem.AddWindow(ConfigWindow);
@@ -126,6 +122,7 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenConfigUi -= ToggleConfigUI;
         PluginInterface.UiBuilder.OpenMainUi -= ToggleConfigUI;
 
+        ConfigWindow.SavePendingEdits();
         WindowSystem.RemoveAllWindows();
         CommandManager.RemoveHandler(CommandName);
         NearbyTrackContextMenu.Dispose();

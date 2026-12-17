@@ -32,7 +32,6 @@ internal sealed class SpotifyLoginView
     private readonly SpotifyPollingService _spotifyPollingService;
     private readonly PendingSave _pendingSave;
 
-    private string _clientIdBuffer;
     private string _lastAuthTimeString = string.Empty;
     private DateTime _cachedAuthTime;
     private bool _authInProgress;
@@ -49,7 +48,6 @@ internal sealed class SpotifyLoginView
         _spotifyAuthenticator = spotifyAuthenticator;
         _spotifyPollingService = spotifyPollingService;
         _pendingSave = pendingSave;
-        _clientIdBuffer = config.SpotifyClientId;
     }
 
     public void Draw()
@@ -70,9 +68,10 @@ internal sealed class SpotifyLoginView
             ImGui.SetTooltip($"{SpotifyAuthenticator.RedirectUri}\nAdd this exactly to your Spotify app's Redirect URIs.");
         }
 
-        if (ImGui.InputText("Spotify Client ID", ref _clientIdBuffer, SPOTIFY_CLIENT_ID_MAX_LENGTH))
+        var clientId = _config.SpotifyClientId;
+        if (ImGui.InputText("Spotify Client ID", ref clientId, SPOTIFY_CLIENT_ID_MAX_LENGTH))
         {
-            _config.SpotifyClientId = _clientIdBuffer.Trim();
+            _config.SpotifyClientId = clientId.Trim();
             _pendingSave.Mark();
         }
         if (ImGui.IsItemDeactivatedAfterEdit())

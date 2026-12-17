@@ -45,18 +45,16 @@ internal sealed class ActivityConfigEditor
     private bool _confirmDeleteAll;
     private float _belowTitleInputHeight;
 
-    private ActivityConfig? _warningConfig;
     private string? _warningTemplate;
-    private string? _warningName;
     private string? _warningText;
 
-    public ActivityConfigEditor(Config config, ImGuiHelper imGuiHelper, PlaybackState playbackState, IChatGui chatGui, PendingSave pendingSave)
+    public ActivityConfigEditor(Config config, PlaybackState playbackState, IChatGui chatGui, PendingSave pendingSave)
     {
         _config = config;
         _playbackState = playbackState;
         _chatGui = chatGui;
         _pendingSave = pendingSave;
-        _titleStyleEditor = new TitleStyleEditor(config, imGuiHelper);
+        _titleStyleEditor = new TitleStyleEditor(config);
     }
 
     public void Draw()
@@ -88,7 +86,7 @@ internal sealed class ActivityConfigEditor
             _configNamesStale = false;
         }
 
-        var currentIndex = ValidationHelper.FindActiveConfigIndex(_config.ActivityConfigs, _config.ActiveConfigId);
+        var currentIndex = _config.ActiveConfigIndex();
 
         if (ImGui.Combo("##activeConfig", ref currentIndex, _configNames, _configNames.Length))
         {
@@ -202,12 +200,10 @@ internal sealed class ActivityConfigEditor
     private void DrawEmptyFieldsWarning(ActivityConfig activityConfig)
     {
         if (!_config.UsesLocalMedia) return;
-        if (!ReferenceEquals(_warningConfig, activityConfig) || !ReferenceEquals(_warningTemplate, activityConfig.TitleTemplate) || !ReferenceEquals(_warningName, activityConfig.Name))
+        if (!ReferenceEquals(_warningTemplate, activityConfig.TitleTemplate))
         {
             var text = LocalMediaTemplateCheck.EmptyFieldsWarning(activityConfig.TitleTemplate);
-            _warningConfig = activityConfig;
             _warningTemplate = activityConfig.TitleTemplate;
-            _warningName = activityConfig.Name;
             _warningText = text == null ? null : $"This template {text}";
         }
         if (_warningText != null) ImGuiHelper.TextWarning(_warningText);

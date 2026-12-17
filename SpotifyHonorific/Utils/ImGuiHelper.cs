@@ -6,7 +6,7 @@ using System.Numerics;
 
 namespace SpotifyHonorific.Utils;
 
-public class ImGuiHelper
+public static class ImGuiHelper
 {
     private const float StrikeThickness = 3f;
     private const uint InvertRgb = 0x00FFFFFF;
@@ -43,8 +43,8 @@ public class ImGuiHelper
     }
 
     // Source: https://github.com/Caraxi/Honorific/blob/1.4.1.0/ConfigWindow.cs#L826
-    private Vector3 _editingColour = Vector3.One;
-    public bool DrawColorPicker(string label, ref Vector3? color, Vector2 checkboxSize)
+    private static Vector3 _editingColour = Vector3.One;
+    public static bool DrawColorPicker(string label, ref Vector3? color, Vector2 checkboxSize)
     {
         var modified = false;
         ImGui.SetNextItemWidth(checkboxSize.X * 2);

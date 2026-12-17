@@ -8,14 +8,18 @@ using SpotifyHonorific.Activities;
 using SpotifyHonorific.Updaters;
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace SpotifyHonorific.Core;
 
 public class TitleRenderingService
 {
     internal const ushort MAX_TITLE_LENGTH = 32;
+    private const int MAX_TEMPLATE_STRING_LENGTH = 1024;
+    // Templates are shared between users, and Scriban's default 10 s regex timeout would freeze the game thread.
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan RenderDeadline = TimeSpan.FromMilliseconds(250);
 
-    private readonly TemplateCache _templateCache;
     private readonly IPluginLog _pluginLog;
     private readonly IChatGui _chatGui;
 
@@ -23,10 +27,13 @@ public class TitleRenderingService
     private string? _reportedTemplateError;
     private object? _activityTrack;
     private ScriptObject? _activity;
+    private string? _templateSource;
+    private Template? _template;
+    private readonly ScriptObject _globals = new();
+    private TemplateContext? _templateContext;
 
-    public TitleRenderingService(TemplateCache templateCache, IPluginLog pluginLog, IChatGui chatGui)
+    public TitleRenderingService(IPluginLog pluginLog, IChatGui chatGui)
     {
-        _templateCache = templateCache;
         _pluginLog = pluginLog;
         _chatGui = chatGui;
     }
@@ -35,7 +42,7 @@ public class TitleRenderingService
     {
         try
         {
-            var service = new TitleRenderingService(new TemplateCache(pluginLog), pluginLog, chatGui);
+            var service = new TitleRenderingService(pluginLog, chatGui);
             var track = new FullTrack
             {
                 Name = "Warm up",
@@ -43,7 +50,7 @@ public class TitleRenderingService
                 Album = new SimpleAlbum { Name = "Warm up" },
                 DurationMs = 1,
             };
-            var template = service._templateCache.GetOrCreate(activityConfig.TitleTemplate, out _);
+            var template = service.GetTemplate(activityConfig.TitleTemplate, out _);
             var title = template == null ? null : Render(template, CreateActivity(track, new UpdaterContext()), new UpdaterContext());
             service.SerializeTitleData(title ?? string.Empty, activityConfig, isHonorificSupporter: false);
             HonorificTitleReader.TryExtractCustomTitle("{\"Title\":\"Warm up\"}", out _);
@@ -56,8 +63,7 @@ public class TitleRenderingService
 
     public string? RenderTitle(ActivityConfig activityConfig, FullTrack track, UpdaterContext context)
     {
-        var template = _templateCache.GetOrCreate(activityConfig.TitleTemplate, out var errorMessage);
-
+        var template = GetTemplate(activityConfig.TitleTemplate, out var errorMessage);
         if (template == null)
         {
             ReportTemplateErrorOnce(errorMessage);
@@ -67,7 +73,7 @@ public class TitleRenderingService
         string title;
         try
         {
-            title = Render(template, GetActivity(track, context), context);
+            title = RenderWithSharedContext(template, GetActivity(track, context), context);
         }
         catch (ScriptRuntimeException e)
         {
@@ -84,6 +90,22 @@ public class TitleRenderingService
 
         return title;
     }
+
+    private Template? GetTemplate(string source, out string? errorMessage)
+    {
+        if (_template == null || source != _templateSource)
+        {
+            _templateSource = source;
+            _template = Template.Parse(source);
+            if (_template.HasErrors) _pluginLog.Error(DescribeErrors(_template));
+        }
+
+        errorMessage = _template.HasErrors ? DescribeErrors(_template) : null;
+        return _template.HasErrors ? null : _template;
+    }
+
+    private static string DescribeErrors(Template template)
+        => $"Template parsing failed: {string.Join(", ", template.Messages)}";
 
     private void ReportTemplateErrorOnce(string? errorMessage)
     {
@@ -105,13 +127,54 @@ public class TitleRenderingService
         return activity;
     }
 
-    // Relaxed target access turns Activity.Artists[0].Name into an empty value when a song has no artist, instead of an error.
     internal static string Render(Template template, ScriptObject activity, UpdaterContext context)
     {
-        var globals = new ScriptObject();
-        globals.Import(new { Activity = activity, Context = context }, renamer: member => member.Name);
-        var templateContext = new TemplateContext { MemberRenamer = member => member.Name, EnableRelaxedTargetAccess = true };
-        templateContext.PushGlobal(globals);
+        var templateContext = CreateContext();
+        templateContext.PushGlobal(new ScriptObject { ["Activity"] = activity, ["Context"] = context });
+        return RenderBeforeDeadline(template, templateContext);
+    }
+
+    private string RenderWithSharedContext(Template template, ScriptObject activity, UpdaterContext context)
+    {
+        if (_templateContext == null)
+        {
+            _templateContext = CreateContext();
+            _templateContext.PushGlobal(_globals);
+        }
+
+        _globals["Activity"] = activity;
+        _globals["Context"] = context;
+        // Assignments land in this scope, so no template variable carries over to the next render.
+        _templateContext.PushGlobal(new ScriptObject());
+        try
+        {
+            return RenderBeforeDeadline(template, _templateContext);
+        }
+        catch
+        {
+            // A failed render leaves its partial output in the context.
+            _templateContext = null;
+            throw;
+        }
+        finally
+        {
+            _templateContext?.PopGlobal();
+        }
+    }
+
+    // Relaxed target access turns Activity.Artists[0].Name into an empty value when a song has no artist, instead of an error.
+    private static TemplateContext CreateContext() => new()
+    {
+        MemberRenamer = member => member.Name,
+        EnableRelaxedTargetAccess = true,
+        RegexTimeOut = RegexTimeout,
+        LimitToString = MAX_TEMPLATE_STRING_LENGTH,
+    };
+
+    private static string RenderBeforeDeadline(Template template, TemplateContext templateContext)
+    {
+        using var deadline = new CancellationTokenSource(RenderDeadline);
+        templateContext.CancellationToken = deadline.Token;
         return template.Render(templateContext);
     }
 
@@ -129,8 +192,12 @@ public class TitleRenderingService
         activity["ProgressMs"] = (int)Math.Clamp(progressMs, 0, (int)activity["DurationMs"]!);
     }
 
-    // Honorific rejects titles over the limit outright.
-    private static string TruncateToLimit(string title) => title[..MAX_TITLE_LENGTH].TrimEnd();
+    // Honorific rejects titles over the limit outright; the cut must not split an emoji's surrogate pair.
+    private static string TruncateToLimit(string title)
+    {
+        var end = char.IsHighSurrogate(title[MAX_TITLE_LENGTH - 1]) ? MAX_TITLE_LENGTH - 1 : MAX_TITLE_LENGTH;
+        return title[..end].TrimEnd();
+    }
 
     private void WarnAboutTruncationOnce()
     {

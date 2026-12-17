@@ -118,7 +118,7 @@ public class NearbyTitleWatcherTests
 
         var player = new NearbyPlayerId("Test Player", UnsetHomeWorld);
         recentTitleCache.BuildSearchQuery(player, DateTime.UtcNow, null).Should().BeNull();
-        recentTitleCache.IsKnownSpotifyListener(player).Should().BeTrue();
+        watcher.History.Should().ContainSingle(e => e.KnownSpotifyListener);
     }
 
     [Fact]

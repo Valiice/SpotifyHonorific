@@ -72,6 +72,7 @@ public class SpotifyAuthenticator : IDisposable
             {
                 CodeChallenge = challenge,
                 CodeChallengeMethod = "S256",
+                State = _receiver.State,
                 Scope = [Scopes.UserReadCurrentlyPlaying, Scopes.UserReadPlaybackState, Scopes.UserModifyPlaybackState]
             };
             LoginUrl = loginRequest.ToUri().ToString();

@@ -121,8 +121,7 @@ public class NearbyListeningView
         {
             var player = entry.Id;
             var song = _recentTitleCache.DescribeSong(player, now) ?? entry.LastSong;
-            var knownListener = _recentTitleCache.IsKnownSpotifyListener(player);
-            if (!NearbyRowFilter.Matches(entry.RawTitle, song, knownListener, _onlyShowLikelySongs, _searchFilter)) continue;
+            if (!NearbyRowFilter.Matches(entry.RawTitle, song, entry.KnownSpotifyListener, _onlyShowLikelySongs, _searchFilter)) continue;
 
             var query = _recentTitleCache.BuildSearchQuery(player, now, entry.LastSong ?? entry.RawTitle);
             _rows.Add(new Row(
@@ -142,7 +141,7 @@ public class NearbyListeningView
         var shown = new System.Text.StringBuilder();
         foreach (var row in _rows)
         {
-            shown.Append($" | {row.CharacterName}='{row.Title}'");
+            shown.Append($" | '{row.Title}'");
         }
 
         Diagnostics.Changed(ref _lastRowsTrace,

@@ -58,6 +58,7 @@ public sealed class NearbyTitleWatcher : IDisposable
     // Runs while the own title is active, so right-click queueing has recent samples, and while the Nearby view is on screen.
     public void SetTitleActive(bool active)
     {
+        if (active == _titleActive) return;
         _titleActive = active;
         UpdateSubscription();
     }
@@ -129,8 +130,9 @@ public sealed class NearbyTitleWatcher : IDisposable
             var entry = _history.Find(player)!;
             var cleaned = entry.CleanedTitle;
             _recentTitleCache.Record(player, cleaned, _passStartedAt);
+            if (changed && SpotifyPlaceholderDetector.IsPlaceholder(cleaned)) entry.KnownSpotifyListener = true;
             if (changed) entry.LastSong = _recentTitleCache.DescribeSong(player, _passStartedAt) ?? entry.LastSong;
-            if (changed && Diagnostics.Enabled) TraceTitle(player, title, cleaned);
+            if (changed && Diagnostics.Enabled) TraceTitle(entry, title, cleaned);
         }
 
         _tracePassCpuTicks += Stopwatch.GetTimestamp() - sliceStart;
@@ -152,15 +154,15 @@ public sealed class NearbyTitleWatcher : IDisposable
         _tracePassTitles = 0;
     }
 
-    private void TraceTitle(NearbyPlayerId player, string rawTitle, string cleaned)
+    private void TraceTitle(NearbyPlayerEntry entry, string rawTitle, string cleaned)
     {
         var kind = SpotifyPlaceholderDetector.IsPlaceholder(cleaned) ? "placeholder"
             : SpotifyPlaceholderDetector.IsNoInfoPhase(cleaned) ? "noinfo"
             : "text";
         Diagnostics.Event(
-            $"nearby title: player='{player.Name}' world={player.HomeWorldId} raw='{rawTitle}' clean='{cleaned}' kind={kind} " +
-            $"likelySong={SongTitleHeuristic.LooksLikeSong(rawTitle)} knownListener={_recentTitleCache.IsKnownSpotifyListener(player)} " +
-            $"query='{_recentTitleCache.BuildSearchQuery(player, _passStartedAt, rawTitle)?.Text}'");
+            $"nearby title: player={entry.Id.TraceAlias} raw='{rawTitle}' clean='{cleaned}' kind={kind} " +
+            $"likelySong={SongTitleHeuristic.LooksLikeSong(rawTitle)} knownListener={entry.KnownSpotifyListener} " +
+            $"query='{_recentTitleCache.BuildSearchQuery(entry.Id, _passStartedAt, rawTitle)?.Text}'");
     }
 
     private void TracePassEnd(int tableLength)
@@ -170,7 +172,7 @@ public sealed class NearbyTitleWatcher : IDisposable
             if (entry.LastSeen != _previousPassStartedAt) continue;
 
             Diagnostics.Event(
-                $"nearby gone: player='{entry.CharacterName}' world={entry.HomeWorldId} lastTitle='{entry.RawTitle}' " +
+                $"nearby gone: player={entry.Id.TraceAlias} lastTitle='{entry.RawTitle}' " +
                 $"stillInObjectTable={_tracePresentPlayers.Contains(entry.Id)} staysInHistory=True");
         }
 

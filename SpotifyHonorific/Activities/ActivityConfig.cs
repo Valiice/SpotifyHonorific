@@ -13,7 +13,7 @@ public class ActivityConfig
 {
     private const string BlankName = "(Blank)";
 
-    private static readonly List<ActivityConfig> DEFAULTS = [
+    public static List<ActivityConfig> GetDefaults() => [
         new() {
             Name = "Spotify",
             TitleTemplate = """
@@ -76,18 +76,6 @@ public class ActivityConfig
     public ActivityConfig Clone()
     {
         return (ActivityConfig)MemberwiseClone();
-    }
-
-    public static List<ActivityConfig> GetDefaults()
-    {
-        var result = new List<ActivityConfig>(DEFAULTS.Count);
-        foreach (var config in DEFAULTS)
-        {
-            var copy = config.Clone();
-            copy.Id = NewId();
-            result.Add(copy);
-        }
-        return result;
     }
 
     public string ExportToJson()

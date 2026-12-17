@@ -55,7 +55,7 @@ internal static class WindowsMediaInterop
         var factory = Native.GetActivationFactory(ManagerClass, ManagerStaticsIid);
         try
         {
-            var operation = Native.GetPointer(factory, StaticsRequestAsync);
+            var operation = Native.Get<IntPtr>(factory, StaticsRequestAsync);
             return await WaitForResultAsync(operation, ManagerAsyncOperationIid, ManagerIid).ConfigureAwait(false);
         }
         finally
@@ -68,11 +68,11 @@ internal static class WindowsMediaInterop
     public static async Task<MediaReadResult?> ReadAsync(
         IntPtr manager, Func<IReadOnlyList<MediaSession>, IEnumerable<int>> candidates, Func<MediaTrack, bool> accept)
     {
-        var view = As(Native.GetPointer(As(manager, ManagerIid, releaseSource: false), ManagerGetSessions, releaseObject: true), SessionVectorViewIid);
+        var view = As(Native.Get<IntPtr>(manager, ManagerGetSessions), SessionVectorViewIid);
         try
         {
             var sessions = new List<MediaSession>();
-            var count = Native.GetUInt32(view, VectorViewSize);
+            var count = Native.Get<uint>(view, VectorViewSize);
             for (uint i = 0; i < count; i++)
             {
                 var session = As(Native.GetAt(view, VectorViewGetAt, i), SessionIid);
@@ -124,10 +124,10 @@ internal static class WindowsMediaInterop
 
     private static bool IsPlaying(IntPtr session)
     {
-        var info = As(Native.GetPointer(session, SessionGetPlaybackInfo), PlaybackInfoIid);
+        var info = As(Native.Get<IntPtr>(session, SessionGetPlaybackInfo), PlaybackInfoIid);
         try
         {
-            return Native.GetInt32(info, PlaybackInfoStatus) == PlaybackStatusPlaying;
+            return Native.Get<int>(info, PlaybackInfoStatus) == PlaybackStatusPlaying;
         }
         finally
         {
@@ -141,11 +141,11 @@ internal static class WindowsMediaInterop
 
     private static async Task<MediaTrack> ReadTrackAsync(IntPtr session, string appId)
     {
-        var operation = Native.GetPointer(session, SessionTryGetMediaPropertiesAsync);
+        var operation = Native.Get<IntPtr>(session, SessionTryGetMediaPropertiesAsync);
         var media = await WaitForResultAsync(operation, MediaPropertiesAsyncOperationIid, MediaPropertiesIid).ConfigureAwait(false);
         try
         {
-            var timeline = As(Native.GetPointer(session, SessionGetTimelineProperties), TimelinePropertiesIid);
+            var timeline = As(Native.Get<IntPtr>(session, SessionGetTimelineProperties), TimelinePropertiesIid);
             try
             {
                 return new MediaTrack(
@@ -153,11 +153,11 @@ internal static class WindowsMediaInterop
                     Native.GetString(media, MediaTitle),
                     SplitArtists(Native.GetString(media, MediaArtist)),
                     Native.GetString(media, MediaAlbumTitle),
-                    TimeSpan.FromTicks(Native.GetInt64(timeline, TimelinePosition)),
-                    TimeSpan.FromTicks(Native.GetInt64(timeline, TimelineEndTime)),
-                    LastUpdated(Native.GetInt64(timeline, TimelineLastUpdatedTime)),
+                    TimeSpan.FromTicks(Native.Get<long>(timeline, TimelinePosition)),
+                    TimeSpan.FromTicks(Native.Get<long>(timeline, TimelineEndTime)),
+                    LastUpdated(Native.Get<long>(timeline, TimelineLastUpdatedTime)),
                     SplitArtists(Native.GetString(media, MediaAlbumArtist)),
-                    Native.GetInt32(media, MediaTrackNumber));
+                    Native.Get<int>(media, MediaTrackNumber));
             }
             finally
             {
@@ -184,14 +184,14 @@ internal static class WindowsMediaInterop
             {
                 var deadline = Environment.TickCount64 + AsyncTimeoutMs;
                 int status;
-                while ((status = Native.GetInt32(info, AsyncInfoStatus)) == AsyncStarted)
+                while ((status = Native.Get<int>(info, AsyncInfoStatus)) == AsyncStarted)
                 {
                     if (Environment.TickCount64 > deadline) throw new TimeoutException("Windows media request timed out");
                     await Task.Delay(AsyncPollDelayMs).ConfigureAwait(false);
                 }
 
                 if (status != AsyncCompleted) throw new InvalidOperationException($"Windows media request ended with status {status}");
-                return As(Native.GetPointer(operation, AsyncOperationGetResults), resultIid);
+                return As(Native.Get<IntPtr>(operation, AsyncOperationGetResults), resultIid);
             }
             finally
             {
@@ -236,18 +236,11 @@ internal static class WindowsMediaInterop
             }
         }
 
-        public static IntPtr GetPointer(IntPtr obj, int slot, bool releaseObject = false)
+        public static T Get<T>(IntPtr obj, int slot) where T : unmanaged
         {
-            try
-            {
-                IntPtr result;
-                ThrowIfFailed(((delegate* unmanaged<IntPtr, IntPtr*, int>)Slot(obj, slot))(obj, &result));
-                return result;
-            }
-            finally
-            {
-                if (releaseObject) Marshal.Release(obj);
-            }
+            T result;
+            ThrowIfFailed(((delegate* unmanaged<IntPtr, void*, int>)Slot(obj, slot))(obj, &result));
+            return result;
         }
 
         public static IntPtr GetAt(IntPtr view, int slot, uint index)
@@ -257,30 +250,9 @@ internal static class WindowsMediaInterop
             return result;
         }
 
-        public static int GetInt32(IntPtr obj, int slot)
-        {
-            int result;
-            ThrowIfFailed(((delegate* unmanaged<IntPtr, int*, int>)Slot(obj, slot))(obj, &result));
-            return result;
-        }
-
-        public static uint GetUInt32(IntPtr obj, int slot)
-        {
-            uint result;
-            ThrowIfFailed(((delegate* unmanaged<IntPtr, uint*, int>)Slot(obj, slot))(obj, &result));
-            return result;
-        }
-
-        public static long GetInt64(IntPtr obj, int slot)
-        {
-            long result;
-            ThrowIfFailed(((delegate* unmanaged<IntPtr, long*, int>)Slot(obj, slot))(obj, &result));
-            return result;
-        }
-
         public static string GetString(IntPtr obj, int slot)
         {
-            var hstring = GetPointer(obj, slot);
+            var hstring = Get<IntPtr>(obj, slot);
             try
             {
                 uint length;

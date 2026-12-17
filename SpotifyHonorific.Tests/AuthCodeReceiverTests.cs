@@ -19,15 +19,17 @@ public class AuthCodeReceiverTests
     }
 
     [Theory]
-    [InlineData("http://127.0.0.1:5000/callback?code=abc123", "abc123")]
-    [InlineData("  http://127.0.0.1:5000/callback?state=x&code=abc123  ", "abc123")]
-    [InlineData("http://127.0.0.1:5000/callback?error=access_denied", null)]
-    [InlineData("http://127.0.0.1:5000/callback?code=", null)]
+    [InlineData("http://127.0.0.1:5000/callback?code=abc123&state=s1", "abc123")]
+    [InlineData("  http://127.0.0.1:5000/callback?state=s1&code=abc123  ", "abc123")]
+    [InlineData("http://127.0.0.1:5000/callback?code=abc123&state=other", null)]
+    [InlineData("http://127.0.0.1:5000/callback?code=abc123", null)]
+    [InlineData("http://127.0.0.1:5000/callback?error=access_denied&state=s1", null)]
+    [InlineData("http://127.0.0.1:5000/callback?code=&state=s1", null)]
     [InlineData("abc123", null)]
     [InlineData("", null)]
-    public void ParseCode_ReadsCodeFromFullAddress(string pasted, string? expected)
+    public void ParseCode_NeedsTheCodeAndThisLoginsState(string pasted, string? expected)
     {
-        AuthCodeReceiver.ParseCode(pasted).Should().Be(expected);
+        AuthCodeReceiver.ParseCode(pasted, "s1").Should().Be(expected);
     }
 
     [Fact]
@@ -39,7 +41,7 @@ public class AuthCodeReceiverTests
 
         var waiting = receiver.WaitForCodeAsync(new CancellationTokenSource(Timeout).Token);
         using var http = new HttpClient();
-        var response = await http.GetAsync(new Uri(receiver.RedirectUri, "?code=from-browser"));
+        var response = await http.GetAsync(new Uri(receiver.RedirectUri, $"?code=from-browser&state={receiver.State}"));
 
         (await waiting).Should().Be("from-browser");
         receiver.CodeSource.Should().Be("browser");
@@ -54,7 +56,7 @@ public class AuthCodeReceiverTests
 
         var waiting = receiver.WaitForCodeAsync(new CancellationTokenSource(Timeout).Token);
         using var http = new HttpClient();
-        var response = await http.GetAsync(new Uri(receiver.RedirectUri, "?error=access_denied"));
+        var response = await http.GetAsync(new Uri(receiver.RedirectUri, $"?error=access_denied&state={receiver.State}"));
 
         (await waiting).Should().BeNull();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -67,7 +69,7 @@ public class AuthCodeReceiverTests
         receiver.Start();
 
         var waiting = receiver.WaitForCodeAsync(new CancellationTokenSource(Timeout).Token);
-        receiver.SubmitPastedUrl("http://127.0.0.1:5000/callback?code=from-paste").Should().BeTrue();
+        receiver.SubmitPastedUrl($"http://127.0.0.1:5000/callback?code=from-paste&state={receiver.State}").Should().BeTrue();
 
         (await waiting).Should().Be("from-paste");
         receiver.CodeSource.Should().Be("pasted");
@@ -84,7 +86,7 @@ public class AuthCodeReceiverTests
         receiver.ListenerError.Should().NotBeNull();
 
         var waiting = receiver.WaitForCodeAsync(new CancellationTokenSource(Timeout).Token);
-        receiver.SubmitPastedUrl("http://127.0.0.1:5000/callback?code=from-paste");
+        receiver.SubmitPastedUrl($"http://127.0.0.1:5000/callback?code=from-paste&state={receiver.State}");
 
         (await waiting).Should().Be("from-paste");
     }
@@ -95,17 +97,33 @@ public class AuthCodeReceiverTests
         using var receiver = new AuthCodeReceiver(FreeLocalUri(), "callback");
 
         var waiting = receiver.WaitForCodeAsync(new CancellationTokenSource(Timeout).Token);
-        receiver.SubmitPastedUrl("http://127.0.0.1:5000/callback?code=from-paste");
+        receiver.SubmitPastedUrl($"http://127.0.0.1:5000/callback?code=from-paste&state={receiver.State}");
 
         (await waiting).Should().Be("from-paste");
         receiver.ListenerError.Should().NotBeNull();
     }
 
     [Fact]
+    public async Task OtherPathsAndForeignStates_Get404AndTheLoginKeepsWaiting()
+    {
+        using var receiver = new AuthCodeReceiver(FreeLocalUri(), "callback");
+        receiver.Start();
+        var waiting = receiver.WaitForCodeAsync(new CancellationTokenSource(Timeout).Token);
+        using var http = new HttpClient();
+
+        (await http.GetAsync(new Uri(receiver.RedirectUri, "/favicon.ico"))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await http.GetAsync(new Uri(receiver.RedirectUri, "?code=forged&state=other"))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await http.GetAsync(new Uri(receiver.RedirectUri, "?code=forged"))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        await http.GetAsync(new Uri(receiver.RedirectUri, $"?code=real&state={receiver.State}"));
+
+        (await waiting).Should().Be("real");
+    }
+
+    [Fact]
     public void PastedUrlWithoutCode_IsRejected()
     {
         using var receiver = new AuthCodeReceiver(FreeLocalUri(), "callback");
-        receiver.SubmitPastedUrl("http://127.0.0.1:5000/callback?error=access_denied").Should().BeFalse();
+        receiver.SubmitPastedUrl($"http://127.0.0.1:5000/callback?error=access_denied&state={receiver.State}").Should().BeFalse();
     }
 
     [Fact]

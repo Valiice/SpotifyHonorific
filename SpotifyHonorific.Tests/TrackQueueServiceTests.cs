@@ -13,36 +13,12 @@ public class QueueTrackFromTitleTests
 {
     private const string TrackUri = "spotify:track:abc123";
 
-    private static SpotifyPollingService MakeSeamedService(Queue<ISpotifyClient> clients, IChatGui chatGui)
-    {
-        var config = new Config();
-        config.Initialize(Substitute.For<IDalamudPluginInterface>());
-        config.SpotifyClientId = "client-id";
-        config.SpotifyRefreshToken = "refresh-token";
-
-        return new SpotifyPollingService(
-            config,
-            Substitute.For<IPluginLog>(),
-            TestDoubles.ChatNotifier(chatGui),
-            (_, _, _) => Task.FromResult(new PKCETokenResponse
-            {
-                AccessToken = "access-token",
-                RefreshToken = "refresh-token",
-                ExpiresIn = 3600,
-                CreatedAt = DateTime.Now,
-            }),
-            _ => clients.Dequeue());
-    }
-
     // A failing call throws 401 for that client only, like a stale token.
     private static ISpotifyClient MakeClient(bool searchFails = false, bool queueFails = false, IReadOnlyList<FullTrack>? results = null)
     {
-        var unauthorized = () => new APIUnauthorizedException(
-            new FakeResponse { StatusCode = HttpStatusCode.Unauthorized });
-
         var search = Substitute.For<ISearchClient>();
         search.Item(Arg.Any<SearchRequest>(), Arg.Any<CancellationToken>()).Returns(_ => searchFails
-            ? throw unauthorized()
+            ? throw TestDoubles.Unauthorized()
             : Task.FromResult(new SearchResponse
             {
                 Tracks = new Paging<FullTrack, SearchResponse> { Items = [.. results ?? [MakeTrack("Song", TrackUri)]] },
@@ -50,7 +26,7 @@ public class QueueTrackFromTitleTests
 
         var player = Substitute.For<IPlayerClient>();
         player.AddToQueue(Arg.Any<PlayerAddToQueueRequest>(), Arg.Any<CancellationToken>()).Returns(_ => queueFails
-            ? throw unauthorized()
+            ? throw TestDoubles.Unauthorized()
             : Task.FromResult(true));
 
         var client = Substitute.For<ISpotifyClient>();
@@ -63,7 +39,7 @@ public class QueueTrackFromTitleTests
         new() { Name = name, Uri = uri, Artists = [new SimpleArtist { Name = "Artist" }] };
 
     private static TrackQueueService MakeQueueService(Queue<ISpotifyClient> clients, IChatGui chatGui) =>
-        new(MakeSeamedService(clients, chatGui), Substitute.For<IPluginLog>(), TestDoubles.ChatNotifier(chatGui));
+        new(TestDoubles.SeamedPollingService(clients, chatGui), Substitute.For<IPluginLog>(), TestDoubles.ChatNotifier(chatGui));
 
     [Fact]
     public async Task HappyPath_SearchesAndQueuesTheMatch()
@@ -72,7 +48,7 @@ public class QueueTrackFromTitleTests
         var chatGui = Substitute.For<IChatGui>();
 
         await MakeQueueService(new Queue<ISpotifyClient>([client]), chatGui)
-            .QueueTrackFromTitleAsync("♪Song♪");
+            .QueueTrackFromTitleAsync(new SongQuery("Song", ["Song"]));
 
         await client.Player.Received(1).AddToQueue(
             Arg.Is<PlayerAddToQueueRequest>(r => r.Uri == TrackUri), Arg.Any<CancellationToken>());
@@ -81,47 +57,22 @@ public class QueueTrackFromTitleTests
             Arg.Any<string?>(), Arg.Any<ushort?>());
     }
 
-    [Fact]
-    public async Task SearchRejectedWith401_RecoversAndStillQueues()
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task CallRejectedWith401_RefreshesOnceAndQueuesOnTheFreshClient(bool searchFails, bool queueFails)
     {
-        var stale = MakeClient(searchFails: true);
+        var stale = MakeClient(searchFails, queueFails);
         var fresh = MakeClient();
         var chatGui = Substitute.For<IChatGui>();
+        var polling = TestDoubles.SeamedPollingService(new Queue<ISpotifyClient>([stale, fresh]), chatGui);
 
-        await MakeQueueService(new Queue<ISpotifyClient>([stale, fresh]), chatGui)
-            .QueueTrackFromTitleAsync("♪Song♪");
+        await new TrackQueueService(polling, Substitute.For<IPluginLog>(), TestDoubles.ChatNotifier(chatGui))
+            .QueueTrackFromTitleAsync(new SongQuery("Song", ["Song"]));
 
         await fresh.Player.Received(1).AddToQueue(Arg.Any<PlayerAddToQueueRequest>(), Arg.Any<CancellationToken>());
-        chatGui.DidNotReceive().PrintError(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<ushort?>());
-    }
-
-    [Fact]
-    public async Task SearchRecovered_QueuesOnTheFreshClientWithoutASecondRefresh()
-    {
-        var stale = MakeClient(searchFails: true);
-        var fresh = MakeClient();
-        var chatGui = Substitute.For<IChatGui>();
-
-        await MakeQueueService(new Queue<ISpotifyClient>([stale, fresh]), chatGui)
-            .QueueTrackFromTitleAsync("♪Song♪");
-
-        await stale.Player.DidNotReceive().AddToQueue(Arg.Any<PlayerAddToQueueRequest>(), Arg.Any<CancellationToken>());
-        chatGui.Received(1).Print(
-            Arg.Is<string>(s => s.Contains("Queued")),
-            Arg.Any<string?>(), Arg.Any<ushort?>());
-    }
-
-    [Fact]
-    public async Task QueueCallRejectedWith401_RecoversAndStillQueues()
-    {
-        var stale = MakeClient(queueFails: true);
-        var fresh = MakeClient();
-        var chatGui = Substitute.For<IChatGui>();
-
-        await MakeQueueService(new Queue<ISpotifyClient>([stale, fresh]), chatGui)
-            .QueueTrackFromTitleAsync("♪Song♪");
-
-        await fresh.Player.Received(1).AddToQueue(Arg.Any<PlayerAddToQueueRequest>(), Arg.Any<CancellationToken>());
+        if (searchFails) await stale.Player.DidNotReceive().AddToQueue(Arg.Any<PlayerAddToQueueRequest>(), Arg.Any<CancellationToken>());
+        polling.TokenRefreshCount.Should().Be(2);
         chatGui.DidNotReceive().PrintError(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<ushort?>());
     }
 
@@ -131,7 +82,7 @@ public class QueueTrackFromTitleTests
         var chatGui = Substitute.For<IChatGui>();
         var clients = new Queue<ISpotifyClient>([MakeClient(queueFails: true), MakeClient(queueFails: true)]);
 
-        await MakeQueueService(clients, chatGui).QueueTrackFromTitleAsync("♪Song♪");
+        await MakeQueueService(clients, chatGui).QueueTrackFromTitleAsync(new SongQuery("Song", ["Song"]));
 
         chatGui.Received(1).PrintError(
             Arg.Is<string>(s => s.Contains("queue permission")),
@@ -143,11 +94,11 @@ public class QueueTrackFromTitleTests
     {
         var client = MakeClient();
         var chatGui = Substitute.For<IChatGui>();
-        var polling = MakeSeamedService(new Queue<ISpotifyClient>([client]), chatGui);
+        var polling = TestDoubles.SeamedPollingService(new Queue<ISpotifyClient>([client]), chatGui);
         polling.RateLimitGate.Activate(TimeSpan.FromMinutes(1), DateTime.UtcNow);
 
         await new TrackQueueService(polling, Substitute.For<IPluginLog>(), TestDoubles.ChatNotifier(chatGui))
-            .QueueTrackFromTitleAsync("♪Song♪");
+            .QueueTrackFromTitleAsync(new SongQuery("Song", ["Song"]));
 
         await client.Search.DidNotReceive().Item(Arg.Any<SearchRequest>(), Arg.Any<CancellationToken>());
         chatGui.Received(1).PrintError(
@@ -174,7 +125,7 @@ public class QueueTrackFromTitleTests
         var chatGui = Substitute.For<IChatGui>();
 
         await MakeQueueService(new Queue<ISpotifyClient>([client]), chatGui)
-            .QueueTrackFromTitleAsync("♪Nothing♪");
+            .QueueTrackFromTitleAsync(new SongQuery("Nothing", ["Nothing"]));
 
         await client.Player.DidNotReceive().AddToQueue(Arg.Any<PlayerAddToQueueRequest>(), Arg.Any<CancellationToken>());
         chatGui.Received(1).Print(
@@ -199,45 +150,16 @@ public class QueueTrackFromTitleTests
 
 public class TrackQueueServiceTests
 {
-    private static FullTrack MakeTrack(string name) => new() { Name = name };
-
-    [Fact]
-    public void PickBestMatch_HintExactlyMatchesLaterResult_PrefersItOverTopHit()
+    [Theory]
+    [InlineData("Usseewa|うっせぇわ", "うっせぇわ|Ado", "うっせぇわ")]
+    [InlineData("Some Remix|FATE", "FATE - Alan Walker Ava Max", "FATE")]
+    [InlineData("Top Hit|Second Hit", "completely different text", "Top Hit")]
+    [InlineData("Other|The Phoenix", "the phoenix", "The Phoenix")]
+    public void PickBestMatch_PrefersAnExactThenAContainedNameElseTheTopHit(string results, string hints, string expected)
     {
-        var tracks = new[] { MakeTrack("Usseewa"), MakeTrack("うっせぇわ") };
+        var tracks = results.Split('|').Select(name => new FullTrack { Name = name }).ToArray();
 
-        var picked = TrackQueueService.PickBestMatch(tracks, ["うっせぇわ", "Ado"]);
-
-        picked.Name.Should().Be("うっせぇわ");
+        TrackQueueService.PickBestMatch(tracks, hints.Split('|')).Name.Should().Be(expected);
     }
 
-    [Fact]
-    public void PickBestMatch_NoExactMatch_HintContainingResultNameWins()
-    {
-        var tracks = new[] { MakeTrack("Some Remix"), MakeTrack("FATE") };
-
-        var picked = TrackQueueService.PickBestMatch(tracks, ["FATE - Alan Walker Ava Max"]);
-
-        picked.Name.Should().Be("FATE");
-    }
-
-    [Fact]
-    public void PickBestMatch_NothingMatches_FallsBackToTopHit()
-    {
-        var tracks = new[] { MakeTrack("Top Hit"), MakeTrack("Second Hit") };
-
-        var picked = TrackQueueService.PickBestMatch(tracks, ["completely different text"]);
-
-        picked.Name.Should().Be("Top Hit");
-    }
-
-    [Fact]
-    public void PickBestMatch_ExactMatchIsCaseInsensitive()
-    {
-        var tracks = new[] { MakeTrack("Other"), MakeTrack("The Phoenix") };
-
-        var picked = TrackQueueService.PickBestMatch(tracks, ["the phoenix"]);
-
-        picked.Name.Should().Be("The Phoenix");
-    }
 }

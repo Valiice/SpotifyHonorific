@@ -3,7 +3,6 @@ using FluentAssertions;
 using Newtonsoft.Json;
 using NSubstitute;
 using SpotifyHonorific.Activities;
-using SpotifyHonorific.Utils;
 
 namespace SpotifyHonorific.Tests;
 
@@ -56,8 +55,7 @@ public class ActiveConfigIdTests
 
         config.ActivityConfigs[1].Name = "Renamed";
 
-        ValidationHelper.FindActiveConfig(config.ActivityConfigs, config.ActiveConfigId).Should().BeSameAs(config.ActivityConfigs[1]);
-        ValidationHelper.ConfigExists(config.ActivityConfigs, config.ActiveConfigId).Should().BeTrue();
+        config.ActiveConfig().Should().BeSameAs(config.ActivityConfigs[1]);
     }
 
     [Fact]
@@ -66,9 +64,9 @@ public class ActiveConfigIdTests
         var first = new ActivityConfig { Name = "Spotify" };
         var second = new ActivityConfig { Name = "Spotify" };
 
-        ValidationHelper.FindActiveConfig([first, second], second.Id).Should().BeSameAs(second);
-        ValidationHelper.FindActiveConfig([second, first], second.Id).Should().BeSameAs(second);
-        ValidationHelper.FindActiveConfigIndex([first, second], second.Id).Should().Be(1);
+        new Config([first, second]) { ActiveConfigId = second.Id }.ActiveConfig().Should().BeSameAs(second);
+        new Config([second, first]) { ActiveConfigId = second.Id }.ActiveConfig().Should().BeSameAs(second);
+        new Config([first, second]) { ActiveConfigId = second.Id }.ActiveConfigIndex().Should().Be(1);
     }
 
     [Fact]
