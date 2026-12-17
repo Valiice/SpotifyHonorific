@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.22.1 (2026-12-17)
+Your title follows every song again.
+- Fixed: If your title only shows the song, like the "Spotify Simple" profile, it now changes when the next song starts. Before, it could stay on the first song until you switched modes or changed zones. This happened in every mode, not only in Offline mode.
+- Fixed: Offline mode no longer jumps back and forth when two Spotify apps are playing at the same time.
+- Fixed: A template change you had not saved yet is no longer lost when the game closes.
+- Improved: A slow or broken template can no longer freeze the game.
+- Improved: The Spotify login is safer. It only accepts the answer to the login you started.
+- Improved: Less work in the background. On Linux, Offline mode and Any player check less often while nothing is playing, and without a Spotify login nearby players are only scanned while the Nearby list is open.
+
 ## 1.22.0 (2026-12-17)
 Your title no longer needs a Spotify login.
 - New: Offline mode reads your song straight from the Spotify app on your PC. No Spotify login or developer app needed. Your login stays saved, so you can switch back at any time.
