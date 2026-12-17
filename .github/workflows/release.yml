@@ -47,8 +47,6 @@ jobs:
     with:
       configuration: Release
       version: ${{ needs.prepare.outputs.assembly_version }}
-    secrets:
-      token: ${{ secrets.PAT_TOKEN }}
 
   release:
     needs: [ prepare, build ]
