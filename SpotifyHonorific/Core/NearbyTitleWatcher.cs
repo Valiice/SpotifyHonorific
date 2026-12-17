@@ -7,32 +7,29 @@ using System.Diagnostics;
 
 namespace SpotifyHonorific.Core;
 
-/// <summary>
-/// Polls nearby players' Honorific titles on a timer. A full pass over the
-/// object table is sliced across consecutive frames (<see cref="SlotsPerFrame"/>
-/// slots per <see cref="Update"/> call) so the per-frame cost stays bounded
-/// regardless of zone population. The <see cref="TickIntervalSeconds"/> cadence
-/// is measured from the start of one pass to the start of the next, not from
-/// when the previous pass finished.
-/// </summary>
-public sealed class NearbyTitleWatcher
+public sealed class NearbyTitleWatcher : IDisposable
 {
     private const double TickIntervalSeconds = 3.0;
+    private static readonly TimeSpan ViewKeepAlive = TimeSpan.FromSeconds(1);
     private const int SlotsPerFrame = 25;
     // Players only ever occupy the character manager's slots; the rest of the table holds client-side objects.
     private const int CharacterSlots = 200;
 
+    private readonly IFramework _framework;
     private readonly IObjectTable _objectTable;
     private readonly IHonorificTitleReader _titleReader;
     private readonly RecentTitleCache _recentTitleCache;
     private readonly NearbyTitleHistory _history = new();
 
+    private bool _titleActive;
+    private DateTime _viewedAt;
+    private bool _subscribed;
     private double _timer;
     private int _cursor; // 0 means no pass in progress; otherwise the next slot to process
     private DateTime _passStartedAt;
     private DateTime _previousPassStartedAt;
 
-    private readonly HashSet<string> _tracePresentPlayers = [];
+    private readonly HashSet<NearbyPlayerId> _tracePresentPlayers = [];
     private long _tracePassStartTimestamp;
     private long _tracePassCpuTicks;
     private int _tracePassFrames;
@@ -40,12 +37,15 @@ public sealed class NearbyTitleWatcher
     private int _tracePassTitles;
     private (int Players, int Titles, int History) _tracedPassCounts = (-1, -1, -1);
 
-    public NearbyTitleWatcher(IObjectTable objectTable, IHonorificTitleReader titleReader, RecentTitleCache recentTitleCache)
+    public NearbyTitleWatcher(IFramework framework, IObjectTable objectTable, IHonorificTitleReader titleReader, RecentTitleCache recentTitleCache)
     {
+        _framework = framework;
         _objectTable = objectTable;
         _titleReader = titleReader;
         _recentTitleCache = recentTitleCache;
     }
+
+    internal Func<DateTime> UtcNow { get; init; } = () => DateTime.UtcNow;
 
     public IReadOnlyList<NearbyPlayerEntry> History => _history.Entries;
 
@@ -55,18 +55,57 @@ public sealed class NearbyTitleWatcher
 
     internal IHonorificTitleReader TitleReader => _titleReader;
 
-    public void Update(double deltaSeconds)
+    // Runs while the own title is active, so right-click queueing has recent samples, and while the Nearby view is on screen.
+    public void SetTitleActive(bool active)
+    {
+        _titleActive = active;
+        UpdateSubscription();
+    }
+
+    public void KeepRunningWhileViewed()
+    {
+        _viewedAt = UtcNow();
+        UpdateSubscription();
+    }
+
+    private void UpdateSubscription()
+    {
+        var wanted = _titleActive || UtcNow() - _viewedAt < ViewKeepAlive;
+        if (wanted == _subscribed) return;
+        _subscribed = wanted;
+        if (wanted)
+        {
+            _framework.Update += OnFrameworkUpdate;
+            return;
+        }
+
+        _framework.Update -= OnFrameworkUpdate;
+        _cursor = 0;
+    }
+
+    private void OnFrameworkUpdate(IFramework framework)
+    {
+        Update(framework.UpdateDelta.TotalSeconds);
+        if (!_titleActive) UpdateSubscription();
+    }
+
+    public void Dispose()
+    {
+        if (_subscribed) _framework.Update -= OnFrameworkUpdate;
+        _subscribed = false;
+    }
+
+    internal void Update(double deltaSeconds)
     {
         _timer += deltaSeconds;
         if (_cursor == 0)
         {
             if (_timer < TickIntervalSeconds) return;
             _timer = 0;
-            // Index 0 is always the local player (see Updater.cs character index 0
-            // usage for Honorific.SetCharacterTitle/ClearCharacterTitle), skip it.
+            // Object index 0 is always the local player.
             _cursor = 1;
             _previousPassStartedAt = _passStartedAt;
-            _passStartedAt = DateTime.Now;
+            _passStartedAt = UtcNow();
             StartPassTrace();
         }
 
@@ -77,19 +116,21 @@ public sealed class NearbyTitleWatcher
         {
             if (_objectTable[i] is not IPlayerCharacter playerCharacter) continue;
 
-            var characterName = playerCharacter.Name.TextValue;
             _tracePassPlayers++;
-            if (Diagnostics.Enabled) _tracePresentPlayers.Add(characterName);
+            var hasTitle = _titleReader.TryGetTitle(i, _passStartedAt, out var title);
+            if (!hasTitle && !Diagnostics.Enabled) continue;
 
-            if (!_titleReader.TryGetTitle(i, out var title)) continue;
+            var player = new NearbyPlayerId(playerCharacter.Name.TextValue, playerCharacter.HomeWorld.RowId);
+            if (Diagnostics.Enabled) _tracePresentPlayers.Add(player);
+            if (!hasTitle) continue;
 
             _tracePassTitles++;
-            var changed = _history.Upsert(characterName, title, _passStartedAt);
-            var entry = _history.Find(characterName)!;
+            var changed = _history.Upsert(player, title, _passStartedAt);
+            var entry = _history.Find(player)!;
             var cleaned = entry.CleanedTitle;
-            _recentTitleCache.Record(characterName, cleaned, _passStartedAt);
-            if (changed) entry.LastSong = _recentTitleCache.DescribeSong(characterName, _passStartedAt) ?? entry.LastSong;
-            if (changed && Diagnostics.Enabled) TraceTitle(characterName, title, cleaned);
+            _recentTitleCache.Record(player, cleaned, _passStartedAt);
+            if (changed) entry.LastSong = _recentTitleCache.DescribeSong(player, _passStartedAt) ?? entry.LastSong;
+            if (changed && Diagnostics.Enabled) TraceTitle(player, title, cleaned);
         }
 
         _tracePassCpuTicks += Stopwatch.GetTimestamp() - sliceStart;
@@ -111,15 +152,15 @@ public sealed class NearbyTitleWatcher
         _tracePassTitles = 0;
     }
 
-    private void TraceTitle(string characterName, string rawTitle, string cleaned)
+    private void TraceTitle(NearbyPlayerId player, string rawTitle, string cleaned)
     {
         var kind = SpotifyPlaceholderDetector.IsPlaceholder(cleaned) ? "placeholder"
             : SpotifyPlaceholderDetector.IsNoInfoPhase(cleaned) ? "noinfo"
             : "text";
         Diagnostics.Event(
-            $"nearby title: player='{characterName}' raw='{rawTitle}' clean='{cleaned}' kind={kind} " +
-            $"likelySong={SongTitleHeuristic.LooksLikeSong(rawTitle)} knownListener={_recentTitleCache.IsKnownSpotifyListener(characterName)} " +
-            $"query='{_recentTitleCache.BuildSearchQuery(characterName, _passStartedAt)}'");
+            $"nearby title: player='{player.Name}' world={player.HomeWorldId} raw='{rawTitle}' clean='{cleaned}' kind={kind} " +
+            $"likelySong={SongTitleHeuristic.LooksLikeSong(rawTitle)} knownListener={_recentTitleCache.IsKnownSpotifyListener(player)} " +
+            $"query='{_recentTitleCache.BuildSearchQuery(player, _passStartedAt, rawTitle)?.Text}'");
     }
 
     private void TracePassEnd(int tableLength)
@@ -129,8 +170,8 @@ public sealed class NearbyTitleWatcher
             if (entry.LastSeen != _previousPassStartedAt) continue;
 
             Diagnostics.Event(
-                $"nearby gone: player='{entry.CharacterName}' lastTitle='{entry.RawTitle}' " +
-                $"stillInObjectTable={_tracePresentPlayers.Contains(entry.CharacterName)} staysInHistory=True");
+                $"nearby gone: player='{entry.CharacterName}' world={entry.HomeWorldId} lastTitle='{entry.RawTitle}' " +
+                $"stillInObjectTable={_tracePresentPlayers.Contains(entry.Id)} staysInHistory=True");
         }
 
         var counts = (_tracePassPlayers, _tracePassTitles, _history.Entries.Count);

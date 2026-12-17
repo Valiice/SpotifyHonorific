@@ -46,8 +46,6 @@ public class TemplateHelperIsTimeDependentTests
     [Fact]
     public void IsTimeDependent_LowercaseContext_ReturnsFalse()
     {
-        // Scriban exposes exact member names (renamer: member => member.Name),
-        // so only the exact spelling "Context" is a time-varying reference.
         var config = new ActivityConfig
         {
             TitleTemplate = "{{ Activity.Name }} in context"

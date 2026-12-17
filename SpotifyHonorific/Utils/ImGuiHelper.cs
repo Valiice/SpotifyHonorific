@@ -8,11 +8,33 @@ namespace SpotifyHonorific.Utils;
 
 public class ImGuiHelper
 {
+    private const float StrikeThickness = 3f;
+    private const uint InvertRgb = 0x00FFFFFF;
+
     public static void TextError(string text) => TextWrapped(text, Theme.Red);
 
     public static void TextWarning(string text) => TextWrapped(text, Theme.Amber);
 
+    public static void TextMuted(string text) => TextWrapped(text, Theme.Muted);
+
     public static float ButtonWidth(string label) => ImGui.CalcTextSize(label).X + (ImGui.GetStyle().FramePadding.X * 2);
+
+    public static void HelpMarker(string tooltip)
+    {
+        ImGui.SameLine();
+        ImGui.TextDisabled("(?)");
+        if (ImGui.IsItemHovered())
+        {
+            ImGui.SetTooltip(tooltip);
+        }
+    }
+
+    public static bool Toggle(string label, ref bool value, string tooltip)
+    {
+        var changed = ImGui.Checkbox(label, ref value);
+        HelpMarker(tooltip);
+        return changed;
+    }
 
     private static void TextWrapped(string text, Vector4 color)
     {
@@ -39,7 +61,7 @@ public class ImGuiHelper
 
         if (color == null)
         {
-            parentDrawList.AddLine(cursor, cursor + new Vector2(checkboxSize.X), 0xFF0000FF, 3f * ImGuiHelpers.GlobalScale);
+            parentDrawList.AddLine(cursor, cursor + new Vector2(checkboxSize.X), ImGui.GetColorU32(Theme.Red), StrikeThickness * ImGuiHelpers.GlobalScale);
         }
 
         if (combo)
@@ -61,7 +83,7 @@ public class ImGuiHelper
                 ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
             }
             var drawList = ImGui.GetWindowDrawList();
-            drawList.AddLine(ImGui.GetItemRectMin(), ImGui.GetItemRectMax(), 0xFF0000FF, 3f * ImGuiHelpers.GlobalScale);
+            drawList.AddLine(ImGui.GetItemRectMin(), ImGui.GetItemRectMax(), ImGui.GetColorU32(Theme.Red), StrikeThickness * ImGuiHelpers.GlobalScale);
 
             if (color != null)
             {
@@ -89,12 +111,12 @@ public class ImGuiHelper
 
             if (ImGui.IsItemHovered())
             {
-                drawList.AddRectFilled(ImGui.GetItemRectMin(), ImGui.GetItemRectMax(), 0x33333333);
+                drawList.AddRectFilled(ImGui.GetItemRectMin(), ImGui.GetItemRectMax(), ImGui.GetColorU32(Theme.Shade));
                 ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
             }
 
             var textSize = ImGui.CalcTextSize("Confirm");
-            drawList.AddText(ImGui.GetItemRectMin() + (size / 2) - (textSize / 2), ImGui.ColorConvertFloat4ToU32(new Vector4(_editingColour, 1)) ^ 0x00FFFFFF, "Confirm");
+            drawList.AddText(ImGui.GetItemRectMin() + (size / 2) - (textSize / 2), ImGui.ColorConvertFloat4ToU32(new Vector4(_editingColour, 1)) ^ InvertRgb, "Confirm");
             ImGui.ColorPicker3($"##ColorPick", ref _editingColour, ImGuiColorEditFlags.NoSidePreview | ImGuiColorEditFlags.NoSmallPreview);
         }
 

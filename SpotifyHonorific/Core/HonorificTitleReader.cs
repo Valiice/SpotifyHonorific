@@ -4,24 +4,22 @@ using Dalamud.Plugin.Services;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System;
+using System.Collections.Generic;
 
 namespace SpotifyHonorific.Core;
 
 public interface IHonorificTitleReader
 {
-    bool TryGetTitle(int objectIndex, out string title);
+    bool TryGetTitle(int objectIndex, DateTime utcNow, out string title);
 }
 
 public sealed class HonorificTitleReader : IHonorificTitleReader
 {
-    // Without a backoff, a missing Honorific plugin means every nearby player
-    // triggers a thrown-and-caught IPC exception plus a log line every watcher
-    // tick, forever, thousands per hour in a crowded zone for an operation
-    // that can't succeed until the user installs Honorific and reloads.
     private const int IPC_FAILURE_BACKOFF_SECONDS = 60;
 
     private readonly ICallGateSubscriber<int, string> _getCharacterTitleSubscriber;
     private readonly IPluginLog _pluginLog;
+    private readonly Dictionary<int, (string Json, string Title)> _lastParsedByIndex = new();
     private DateTime _ipcRetryAt = DateTime.MinValue;
 
     public HonorificTitleReader(IDalamudPluginInterface pluginInterface, IPluginLog pluginLog)
@@ -30,11 +28,11 @@ public sealed class HonorificTitleReader : IHonorificTitleReader
         _pluginLog = pluginLog;
     }
 
-    public bool TryGetTitle(int objectIndex, out string title)
+    public bool TryGetTitle(int objectIndex, DateTime utcNow, out string title)
     {
         title = string.Empty;
 
-        if (DateTime.Now < _ipcRetryAt) return false;
+        if (utcNow < _ipcRetryAt) return false;
 
         string rawJson;
         try
@@ -43,7 +41,7 @@ public sealed class HonorificTitleReader : IHonorificTitleReader
         }
         catch (Exception e)
         {
-            _ipcRetryAt = DateTime.Now.AddSeconds(IPC_FAILURE_BACKOFF_SECONDS);
+            _ipcRetryAt = utcNow.AddSeconds(IPC_FAILURE_BACKOFF_SECONDS);
             Diagnostics.Event($"honorific ipc failed for object {objectIndex}, backing off {IPC_FAILURE_BACKOFF_SECONDS}s: {e.Message}");
             _pluginLog.Debug($"Honorific.GetCharacterTitle IPC unavailable or failed, backing off for {IPC_FAILURE_BACKOFF_SECONDS}s: {e.Message}");
             return false;
@@ -51,14 +49,18 @@ public sealed class HonorificTitleReader : IHonorificTitleReader
 
         if (string.IsNullOrWhiteSpace(rawJson)) return false;
 
-        return TryExtractCustomTitle(rawJson, out title);
+        if (_lastParsedByIndex.TryGetValue(objectIndex, out var last) && last.Json == rawJson)
+        {
+            title = last.Title;
+            return title.Length > 0;
+        }
+
+        var found = TryExtractCustomTitle(rawJson, out title);
+        _lastParsedByIndex[objectIndex] = (rawJson, title);
+        return found;
     }
 
-    // Honorific.GetCharacterTitle returns the full title-data JSON (the same
-    // schema used to set a title), not plain text. IsOriginal:true means the
-    // title is one of the character's real, unlocked in-game titles just
-    // re-rendered by Honorific rather than custom text, those aren't song
-    // titles, so they're excluded here.
+    // Honorific returns its title-data JSON; IsOriginal:true marks a real in-game title, never a song.
     internal static bool TryExtractCustomTitle(string rawJson, out string title)
     {
         title = string.Empty;
@@ -67,10 +69,7 @@ public sealed class HonorificTitleReader : IHonorificTitleReader
         {
             var data = JObject.Parse(rawJson);
 
-            // ToObject<bool?> tolerates a literal JSON null (a non-null JValue
-            // that ?. does not short-circuit on), which ToObject<bool> would
-            // throw for, the payload comes from another plugin's IPC, so its
-            // exact shape isn't under our control.
+            // A JSON null here is a non-null JValue, which ToObject<bool> would throw on.
             if (data["IsOriginal"]?.ToObject<bool?>() == true) return false;
 
             var extracted = data["Title"]?.ToString();

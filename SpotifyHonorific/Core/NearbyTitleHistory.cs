@@ -1,7 +1,6 @@
 using SpotifyHonorific.Utils;
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace SpotifyHonorific.Core;
 
@@ -10,13 +9,13 @@ public sealed class NearbyTitleHistory
     private const int MaxEntries = 100;
 
     private readonly List<NearbyPlayerEntry> _entries = new();
-    private readonly Dictionary<string, NearbyPlayerEntry> _byName = new(StringComparer.Ordinal);
+    private readonly Dictionary<NearbyPlayerId, NearbyPlayerEntry> _byId = new();
 
     public IReadOnlyList<NearbyPlayerEntry> Entries => _entries;
 
-    public bool Upsert(string characterName, string rawTitle, DateTime seenAt)
+    public bool Upsert(NearbyPlayerId player, string rawTitle, DateTime seenAt)
     {
-        if (_byName.TryGetValue(characterName, out var existing))
+        if (_byId.TryGetValue(player, out var existing))
         {
             var changed = existing.RawTitle != rawTitle;
             existing.RawTitle = rawTitle;
@@ -32,22 +31,28 @@ public sealed class NearbyTitleHistory
 
         var entry = new NearbyPlayerEntry
         {
-            CharacterName = characterName,
+            CharacterName = player.Name,
+            HomeWorldId = player.HomeWorldId,
             RawTitle = rawTitle,
             LastSeen = seenAt,
             CleanedTitle = TitleTextCleaner.Clean(rawTitle),
         };
         _entries.Add(entry);
-        _byName.Add(characterName, entry);
+        _byId.Add(player, entry);
         return true;
     }
 
-    public NearbyPlayerEntry? Find(string characterName) => _byName.GetValueOrDefault(characterName);
+    public NearbyPlayerEntry? Find(NearbyPlayerId player) => _byId.GetValueOrDefault(player);
 
     private void EvictOldest()
     {
-        var oldest = _entries.OrderBy(e => e.LastSeen).First();
-        _entries.Remove(oldest);
-        _byName.Remove(oldest.CharacterName);
+        var oldest = 0;
+        for (var i = 1; i < _entries.Count; i++)
+        {
+            if (_entries[i].LastSeen < _entries[oldest].LastSeen) oldest = i;
+        }
+
+        _byId.Remove(_entries[oldest].Id);
+        _entries.RemoveAt(oldest);
     }
 }

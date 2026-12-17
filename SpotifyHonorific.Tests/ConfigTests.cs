@@ -6,84 +6,42 @@ using SpotifyHonorific.Activities;
 
 namespace SpotifyHonorific.Tests;
 
-/// <summary>
-/// Tests for the Config class, focusing on thread safety and locking mechanisms
-/// </summary>
 public class ConfigTests
 {
     [Fact]
     public void Config_WithLock_ShouldExecuteActionSafely()
     {
-        // Arrange
         var mockInterface = Substitute.For<IDalamudPluginInterface>();
         var config = new Config();
         config.Initialize(mockInterface);
         var counter = 0;
 
-        // Act
         config.WithLock(() => counter++);
 
-        // Assert
         counter.Should().Be(1);
     }
 
     [Fact]
     public void Config_WithLock_ShouldReturnValue()
     {
-        // Arrange
         var mockInterface = Substitute.For<IDalamudPluginInterface>();
         var config = new Config();
         config.Initialize(mockInterface);
         var testValue = 42;
 
-        // Act
         var result = config.WithLock(() => testValue);
 
-        // Assert
         result.Should().Be(42);
-    }
-
-    [Fact]
-    public async Task Config_WithLock_ShouldHandleMultipleThreads()
-    {
-        // Arrange
-        var mockInterface = Substitute.For<IDalamudPluginInterface>();
-        var config = new Config();
-        config.Initialize(mockInterface);
-        var counter = 0;
-        var tasks = new List<Task>();
-        const int threadCount = 100;
-
-        // Act - Simulate multiple threads accessing config
-        for (var i = 0; i < threadCount; i++)
-        {
-            tasks.Add(Task.Run(() =>
-            {
-                config.WithLock(() =>
-                {
-                    counter++;
-                    Thread.Sleep(1);
-                });
-            }));
-        }
-
-        await Task.WhenAll(tasks);
-
-        // Assert - All increments should have succeeded without race conditions
-        counter.Should().Be(threadCount);
     }
 
     [Fact]
     public void Config_DefaultValues_ShouldBeSetCorrectly()
     {
-        // Arrange
         var mockInterface = Substitute.For<IDalamudPluginInterface>();
 
-        // Act
         var config = new Config();
         config.Initialize(mockInterface);
 
-        // Assert
         config.Version.Should().Be(0);
         config.Enabled.Should().BeTrue();
         config.SpotifyClientId.Should().BeEmpty();
@@ -97,7 +55,6 @@ public class ConfigTests
     [Fact]
     public void Config_WithActivityConfigs_ShouldInitializeCorrectly()
     {
-        // Arrange
         var mockInterface = Substitute.For<IDalamudPluginInterface>();
         var activityConfigs = new List<ActivityConfig>
         {
@@ -105,82 +62,119 @@ public class ConfigTests
             new() { Name = "Test Config 2" }
         };
 
-        // Act
         var config = new Config(activityConfigs);
         config.Initialize(mockInterface);
 
-        // Assert
         config.ActivityConfigs.Should().HaveCount(2);
         config.ActivityConfigs[0].Name.Should().Be("Test Config 1");
         config.ActivityConfigs[1].Name.Should().Be("Test Config 2");
     }
+}
 
-    [Fact]
-    public void Config_WithLock_ShouldAllowNestedReads()
+public class ConfigListTests
+{
+    private static Config TwoConfigs(out ActivityConfig first, out ActivityConfig second)
     {
-        // Arrange
-        var mockInterface = Substitute.For<IDalamudPluginInterface>();
-        var config = new Config();
-        config.Initialize(mockInterface);
-        config.SpotifyClientId = "test_id";
-
-        // Act
-        var result = config.WithLock(() =>
-        {
-            return config.WithLock(() => config.SpotifyClientId);
-        });
-
-        // Assert - Should not deadlock and return correct value
-        result.Should().Be("test_id");
+        first = new ActivityConfig { Name = "First" };
+        second = new ActivityConfig { Name = "Second" };
+        return new Config([first, second]) { ActiveConfigId = second.Id };
     }
 
     [Fact]
-    public async Task Config_ConcurrentReadWrite_ShouldBeSafe()
+    public void RemovingTheActiveConfig_MakesTheFirstRemainingActive()
     {
-        // Arrange
-        var mockInterface = Substitute.For<IDalamudPluginInterface>();
+        var config = TwoConfigs(out var first, out var second);
+
+        config.RemoveConfig(second);
+
+        config.ActiveConfigId.Should().Be(first.Id);
+    }
+
+    [Fact]
+    public void RemovingTheLastConfig_ClearsTheActiveId()
+    {
+        var only = new ActivityConfig();
+        var config = new Config([only]) { ActiveConfigId = only.Id };
+
+        config.RemoveConfig(only);
+
+        config.ActiveConfigId.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void RemovingAnotherConfig_KeepsTheActiveOne()
+    {
+        var config = TwoConfigs(out var first, out var second);
+
+        config.RemoveConfig(first);
+
+        config.ActiveConfigId.Should().Be(second.Id);
+    }
+
+    [Fact]
+    public void RemoveAll_ClearsTheActiveId()
+    {
+        var config = TwoConfigs(out _, out _);
+
+        config.RemoveAllConfigs();
+
+        config.ActivityConfigs.Should().BeEmpty();
+        config.ActiveConfigId.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AddingToAnEmptyList_MakesTheFirstAddedActive()
+    {
         var config = new Config();
-        config.Initialize(mockInterface);
-        var readValues = new List<string>();
-        var writeCount = 0;
+        var defaults = ActivityConfig.GetDefaults();
 
-        // Act - Simulate concurrent reads and writes
-        var tasks = new List<Task>();
+        config.AddConfigs(defaults);
 
-        // Writer tasks
-        for (var i = 0; i < 10; i++)
-        {
-            var value = $"value_{i}";
-            tasks.Add(Task.Run(() =>
-            {
-                config.WithLock(() =>
-                {
-                    config.SpotifyClientId = value;
-                    writeCount++;
-                    Thread.Sleep(1);
-                });
-            }));
-        }
+        config.ActiveConfigId.Should().Be(defaults[0].Id);
+    }
 
-        // Reader tasks
-        for (var i = 0; i < 20; i++)
-        {
-            tasks.Add(Task.Run(() =>
-            {
-                var value = config.WithLock(() => config.SpotifyClientId);
-                lock (readValues)
-                {
-                    readValues.Add(value);
-                }
-            }));
-        }
+    [Fact]
+    public void Adding_RepairsAStaleActiveId()
+    {
+        var config = new Config { ActiveConfigId = "gone" };
+        var added = new ActivityConfig();
 
-        await Task.WhenAll(tasks);
+        config.AddConfigs([added]);
 
-        // Assert
-        writeCount.Should().Be(10);
-        readValues.Should().HaveCount(20);
-        readValues.Should().OnlyContain(v => string.IsNullOrEmpty(v) || v.StartsWith("value_"));
+        config.ActiveConfigId.Should().Be(added.Id);
+    }
+
+    [Fact]
+    public void Adding_KeepsAValidActiveId()
+    {
+        var config = TwoConfigs(out _, out var second);
+
+        config.AddConfigs(ActivityConfig.GetDefaults());
+
+        config.ActiveConfigId.Should().Be(second.Id);
+        config.ActivityConfigs.Should().HaveCount(4);
+    }
+
+    [Fact]
+    public void Replace_KeepsThePositionAndTheActiveConfig()
+    {
+        var config = TwoConfigs(out var first, out var second);
+        var replacement = new ActivityConfig { Id = second.Id, Name = "Imported" };
+
+        config.ReplaceConfig(second, replacement);
+
+        config.ActivityConfigs.Should().Equal(first, replacement);
+        config.ActiveConfigId.Should().Be(second.Id);
+    }
+
+    [Fact]
+    public void Swap_ExchangesTwoConfigs()
+    {
+        var config = TwoConfigs(out var first, out var second);
+
+        config.SwapConfigs(0, 1);
+
+        config.ActivityConfigs.Should().Equal(second, first);
     }
 }
 

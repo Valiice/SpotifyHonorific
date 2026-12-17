@@ -11,6 +11,8 @@ namespace SpotifyHonorific.Activities;
 [Serializable]
 public class ActivityConfig
 {
+    private const string BlankName = "(Blank)";
+
     private static readonly List<ActivityConfig> DEFAULTS = [
         new() {
             Name = "Spotify",
@@ -39,6 +41,8 @@ public class ActivityConfig
     public bool IsPrefix { get; set; }
     public Vector3? Color { get; set; }
     public Vector3? Glow { get; set; }
+    public const int TwoColourSet = -1;
+
     public int? GradientColourSet { get; set; }
     public GradientAnimationStyle? GradientAnimationStyle { get; set; }
     public Vector3? Color3 { get; set; }
@@ -50,8 +54,17 @@ public class ActivityConfig
 
     public bool ShouldSerializeLegacyRainbowMode() => false;
 
+    public string DisplayName() => string.IsNullOrWhiteSpace(Name) ? BlankName : Name;
+
     [OnDeserialized]
-    private void MigrateLegacyRainbowMode(StreamingContext context)
+    private void OnDeserialized(StreamingContext context)
+    {
+        Name ??= string.Empty;
+        TitleTemplate ??= string.Empty;
+        MigrateLegacyRainbowMode();
+    }
+
+    private void MigrateLegacyRainbowMode()
     {
         if (!LegacyRainbowMode) return;
 
