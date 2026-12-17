@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.22.0 (2026-12-17)
+Your title no longer needs a Spotify login.
+- New: Offline mode reads your song straight from the Spotify app on your PC. No Spotify login or developer app needed. Your login stays saved, so you can switch back at any time.
+- New: Any player on this PC uses whatever is playing, like foobar2000, MusicBee or YouTube Music. It asks you to confirm first, since videos and streams can end up in your title.
+- New: Offline mode and Any player also work on Linux (beta).
+- New: The settings window warns you when your template uses something the selected mode cannot fill.
+- Improved: The Nearby list fills while it is open, and Queue also works for players who walked away. Queueing still needs a Spotify login.
+- Fixed: Songs from Spotify local files now update your title correctly.
+- Fixed: Two nearby players with the same name on different worlds now show as two players.
+- Fixed: Smaller fixes to the Spotify login, templates and the Glow picker.
+
 ## 1.21.1 (2026-12-15)
 - Fixed: Spotify login now works on Linux setups where the browser does not open or the page after login does not load. While the login is waiting you can copy the login link, then paste the address your browser ended on to finish.
 - Improved: The login now waits up to 5 minutes instead of 1, and can be cancelled.
