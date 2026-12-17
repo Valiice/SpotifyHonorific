@@ -12,7 +12,6 @@ namespace SpotifyHonorific.Windows;
 internal sealed class ConfigTabStrip
 {
     private const float TabSlideSpeed = 18;
-    private const string BlankTabName = "(Blank)";
 
     private readonly Dictionary<ActivityConfig, float> _tabX = [];
     private ActivityConfig? _dragged;
@@ -22,8 +21,9 @@ internal sealed class ConfigTabStrip
 
     public void Forget(ActivityConfig config) => _tabX.Remove(config);
 
-    public bool Draw(List<ActivityConfig> configs)
+    public bool Draw(Config pluginConfig)
     {
+        var configs = pluginConfig.ActivityConfigs;
         if (Selected == null || !configs.Contains(Selected)) Selected = configs[^1];
         if (_tabX.Count > configs.Count) _tabX.Clear();
         if (_dragged != null && (!ImGui.IsMouseDown(ImGuiMouseButton.Left) || !configs.Contains(_dragged))) _dragged = null;
@@ -52,7 +52,7 @@ internal sealed class ConfigTabStrip
             var targetSlot = TabStripLayout.SwapTarget(widths, draggedSlot, draggedX - origin.X, gap);
             if (targetSlot != TabStripLayout.NoSwap)
             {
-                Swap(configs, draggedSlot, targetSlot, widths);
+                Swap(pluginConfig, draggedSlot, targetSlot, widths);
                 draggedSlot = targetSlot;
                 reordered = true;
             }
@@ -61,12 +61,12 @@ internal sealed class ConfigTabStrip
         var slotX = origin.X;
         for (var slot = 0; slot < widths.Length; slot++)
         {
-            var config = configs[ListIndex(configs, slot)];
-            if (config != dragged)
+            var tab = configs[ListIndex(configs, slot)];
+            if (tab != dragged)
             {
-                var x = _tabX.TryGetValue(config, out var current) ? current + ((slotX - current) * ease) : slotX;
-                _tabX[config] = x;
-                DrawTab(config, new Vector2(x, origin.Y), new Vector2(widths[slot], height), shrunk);
+                var x = _tabX.TryGetValue(tab, out var current) ? current + ((slotX - current) * ease) : slotX;
+                _tabX[tab] = x;
+                DrawTab(tab, new Vector2(x, origin.Y), new Vector2(widths[slot], height), shrunk);
             }
             slotX += widths[slot] + gap;
         }
@@ -84,11 +84,9 @@ internal sealed class ConfigTabStrip
 
     private static int ListIndex(List<ActivityConfig> configs, int slot) => configs.Count - 1 - slot;
 
-    private static void Swap(List<ActivityConfig> configs, int slotA, int slotB, Span<float> widths)
+    private static void Swap(Config pluginConfig, int slotA, int slotB, Span<float> widths)
     {
-        var a = ListIndex(configs, slotA);
-        var b = ListIndex(configs, slotB);
-        (configs[a], configs[b]) = (configs[b], configs[a]);
+        pluginConfig.SwapConfigs(ListIndex(pluginConfig.ActivityConfigs, slotA), ListIndex(pluginConfig.ActivityConfigs, slotB));
         (widths[slotA], widths[slotB]) = (widths[slotB], widths[slotA]);
     }
 
@@ -117,16 +115,14 @@ internal sealed class ConfigTabStrip
         }
         draw.AddRectFilled(position, position + size, ImGui.GetColorU32(fill), style.FrameRounding);
         draw.PushClipRect(position, position + size - new Vector2(style.FramePadding.X, 0), true);
-        draw.AddText(position + style.FramePadding, ImGui.GetColorU32(ImGuiCol.Text), TabLabel(config));
+        draw.AddText(position + style.FramePadding, ImGui.GetColorU32(ImGuiCol.Text), config.DisplayName());
         draw.PopClipRect();
 
         if (shrunk && _dragged == null && ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(TabLabel(config));
+            ImGui.SetTooltip(config.DisplayName());
         }
     }
 
-    private static string TabLabel(ActivityConfig config) => string.IsNullOrWhiteSpace(config.Name) ? BlankTabName : config.Name;
-
-    private static float TabWidth(ActivityConfig config) => ImGuiHelper.ButtonWidth(TabLabel(config));
+    private static float TabWidth(ActivityConfig config) => ImGuiHelper.ButtonWidth(config.DisplayName());
 }

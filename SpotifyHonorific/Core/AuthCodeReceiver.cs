@@ -59,6 +59,11 @@ public sealed class AuthCodeReceiver : IDisposable
         var fromBrowser = ReceiveCallbackCode(raceCts.Token);
         var fromPaste = WaitForPastedCode(raceCts.Token);
         var winner = await Task.WhenAny(fromBrowser, fromPaste).ConfigureAwait(false);
+        if (fromBrowser.IsFaulted)
+        {
+            ListenerError = fromBrowser.Exception.InnerException;
+            return await fromPaste.ConfigureAwait(false);
+        }
         await raceCts.CancelAsync().ConfigureAwait(false);
         return await winner.ConfigureAwait(false);
     }

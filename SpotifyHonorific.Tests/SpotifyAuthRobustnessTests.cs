@@ -24,14 +24,6 @@ public class SpotifyAuthRobustnessTests
         _config.SpotifyRefreshToken = StoredToken;
     }
 
-    private static ChatNotifier MakeChatNotifier()
-    {
-        var framework = Substitute.For<IFramework>();
-        framework.RunOnFrameworkThread(Arg.Any<Action>())
-            .Returns(ci => { ci.Arg<Action>()(); return Task.CompletedTask; });
-        return new ChatNotifier(Substitute.For<IChatGui>(), framework);
-    }
-
     private static PKCETokenResponse Token(string refreshToken = "rotated-token", int expiresIn = 3600) => new()
     {
         AccessToken = "access-token",
@@ -41,7 +33,7 @@ public class SpotifyAuthRobustnessTests
     };
 
     private SpotifyPollingService MakeService(Func<Task<PKCETokenResponse>> refresh, Func<ISpotifyClient>? client = null)
-        => new(_config, Substitute.For<IPluginLog>(), MakeChatNotifier(),
+        => new(_config, Substitute.For<IPluginLog>(), TestDoubles.ChatNotifier(),
             (_, _, _) => { _refreshCalls++; return refresh(); },
             _ => { _clientsBuilt++; return client?.Invoke() ?? PlayingClient(); });
 
@@ -206,7 +198,7 @@ public class SpotifyAuthRobustnessTests
         await service.GetCurrentlyPlayingTrackAsync();
 
         service.RateLimit429Count.Should().Be(1);
-        service.RateLimitGate.IsActive(DateTime.Now).Should().BeTrue();
+        service.RateLimitGate.IsActive(DateTime.UtcNow).Should().BeTrue();
     }
 
     [Fact]
@@ -272,13 +264,5 @@ public class SpotifyAuthRobustnessTests
 
         result.Should().BeNull();
         service.ApiErrorCount.Should().Be(0);
-    }
-
-    private sealed class FakeResponse : IResponse
-    {
-        public object? Body { get; init; }
-        public IReadOnlyDictionary<string, string> Headers { get; init; } = new Dictionary<string, string>();
-        public HttpStatusCode StatusCode { get; init; }
-        public string? ContentType { get; init; }
     }
 }

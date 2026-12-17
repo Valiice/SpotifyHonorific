@@ -180,7 +180,7 @@ public class TitleRenderingServiceProgressMsTests
     {
         var track = MakeTrack("Artist", "Song");
         var config = new ActivityConfig { TitleTemplate = "{{ Activity.ProgressMs // 1000 }}" };
-        var context = new UpdaterContext { TrackStartedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(83) };
+        var context = new UpdaterContext { TrackStartedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(83.5) };
 
         var title = _service.RenderTitle(config, track, context);
 
@@ -304,7 +304,7 @@ public class TitleRenderingServiceRenderReuseTests
     public void SameTrack_KeepsAdvancingProgressBetweenRenders()
     {
         var track = MakeTrack();
-        var context = StartedAgo(5);
+        var context = StartedAgo(5.5);
 
         var first = int.Parse(Render("{{ Activity.ProgressMs // 1000 }}", track, context)!);
         context.TrackStartedAt -= TimeSpan.FromSeconds(10);
@@ -329,6 +329,19 @@ public class TitleRenderingServiceRenderReuseTests
         for (var i = 0; i < 5; i++)
         {
             Render("{{ if }}", track, StartedAgo(1)).Should().BeNull();
+        }
+
+        _chatGui.Received(1).PrintError(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<ushort?>());
+    }
+
+    [Fact]
+    public void RuntimeTemplateError_PrintsOnceAndRendersNothing()
+    {
+        var track = MakeTrack();
+
+        for (var i = 0; i < 3; i++)
+        {
+            Render("{{ Activity.Name | string.truncate }}", track, StartedAgo(1)).Should().BeNull();
         }
 
         _chatGui.Received(1).PrintError(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<ushort?>());

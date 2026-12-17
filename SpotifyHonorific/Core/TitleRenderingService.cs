@@ -2,6 +2,7 @@ using Dalamud.Plugin.Services;
 using Newtonsoft.Json;
 using Scriban;
 using Scriban.Runtime;
+using Scriban.Syntax;
 using SpotifyAPI.Web;
 using SpotifyHonorific.Activities;
 using SpotifyHonorific.Updaters;
@@ -42,8 +43,8 @@ public class TitleRenderingService
                 Album = new SimpleAlbum { Name = "Warm up" },
                 DurationMs = 1,
             };
-            var title = service._templateCache.GetOrCreate(activityConfig.TitleTemplate, out _)
-                ?.Render(new { Activity = CreateActivity(track, new UpdaterContext()), Context = new UpdaterContext() }, member => member.Name);
+            var template = service._templateCache.GetOrCreate(activityConfig.TitleTemplate, out _);
+            var title = template == null ? null : Render(template, CreateActivity(track, new UpdaterContext()), new UpdaterContext());
             service.SerializeTitleData(title ?? string.Empty, activityConfig, isHonorificSupporter: false);
             HonorificTitleReader.TryExtractCustomTitle("{\"Title\":\"Warm up\"}", out _);
         }
@@ -62,9 +63,18 @@ public class TitleRenderingService
             ReportTemplateErrorOnce(errorMessage);
             return null;
         }
-        _reportedTemplateError = null;
 
-        var title = template.Render(new { Activity = GetActivity(track, context), Context = context }, member => member.Name);
+        string title;
+        try
+        {
+            title = Render(template, GetActivity(track, context), context);
+        }
+        catch (ScriptRuntimeException e)
+        {
+            ReportTemplateErrorOnce($"Template error: {e.Message}");
+            return null;
+        }
+        _reportedTemplateError = null;
 
         if (title.Length > MAX_TITLE_LENGTH)
         {
@@ -95,8 +105,16 @@ public class TitleRenderingService
         return activity;
     }
 
-    // The track's own members plus ProgressMs, kept within the track's length
-    // (it would otherwise run past the end while polls are failing).
+    // Relaxed target access turns Activity.Artists[0].Name into an empty value when a song has no artist, instead of an error.
+    internal static string Render(Template template, ScriptObject activity, UpdaterContext context)
+    {
+        var globals = new ScriptObject();
+        globals.Import(new { Activity = activity, Context = context }, renamer: member => member.Name);
+        var templateContext = new TemplateContext { MemberRenamer = member => member.Name, EnableRelaxedTargetAccess = true };
+        templateContext.PushGlobal(globals);
+        return template.Render(templateContext);
+    }
+
     internal static ScriptObject CreateActivity(object track, UpdaterContext context)
     {
         var activity = new ScriptObject();
@@ -111,11 +129,7 @@ public class TitleRenderingService
         activity["ProgressMs"] = (int)Math.Clamp(progressMs, 0, (int)activity["DurationMs"]!);
     }
 
-    // Honorific rejects titles over the limit outright. Dropping the render
-    // used to leave the previous song's title on screen with no visible
-    // update, which read as the plugin being broken. Cutting the tail keeps
-    // the title moving; the one-time notice tells the user how to control
-    // where the cut lands.
+    // Honorific rejects titles over the limit outright.
     private static string TruncateToLimit(string title) => title[..MAX_TITLE_LENGTH].TrimEnd();
 
     private void WarnAboutTruncationOnce()
@@ -142,7 +156,7 @@ public class TitleRenderingService
         {
             data["GradientColourSet"] = activityConfig.GradientColourSet;
             data["GradientAnimationStyle"] = (int?)activityConfig.GradientAnimationStyle;
-            if (activityConfig.GradientColourSet == -1)
+            if (activityConfig.GradientColourSet == ActivityConfig.TwoColourSet)
             {
                 data["Glow"] = activityConfig.Glow;
                 data["Color3"] = activityConfig.Color3;

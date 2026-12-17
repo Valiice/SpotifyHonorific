@@ -12,6 +12,7 @@ namespace SpotifyHonorific.Core;
 public class TrackQueueService
 {
     private const int SEARCH_RESULT_LIMIT = 5;
+    private const string NothingSeenYetMessage = "SpotifyHonorific: Haven't seen their song info yet, wait a few seconds and try again.";
 
     private readonly SpotifyPollingService _pollingService;
     private readonly IPluginLog _pluginLog;
@@ -24,6 +25,22 @@ public class TrackQueueService
         _chat = chat;
     }
 
+    public const string NeedsLoginText = "Queueing needs a Spotify login. Pick Spotify account in the Account tab and log in. The login stays when you switch modes.";
+
+    public bool CanQueue => _pollingService.HasLogin;
+
+    public void QueueNearbySong(SongQuery? query)
+    {
+        Diagnostics.Event($"nearby queue: query='{query?.Text}' hints='{(query == null ? "" : string.Join(" | ", query.Hints))}'");
+        if (query == null)
+        {
+            _chat.Print(NothingSeenYetMessage);
+            return;
+        }
+
+        _ = QueueTrackFromTitleAsync(query.Text, query.Hints);
+    }
+
     public async Task QueueTrackFromTitleAsync(string rawTitle, IReadOnlyList<string>? titleHints = null)
     {
         var query = TitleTextCleaner.Clean(rawTitle);
@@ -33,7 +50,7 @@ public class TrackQueueService
             return;
         }
 
-        if (_pollingService.RateLimitGate.IsActive(DateTime.Now))
+        if (_pollingService.RateLimitGate.IsActive(DateTime.UtcNow))
         {
             _chat.PrintError("SpotifyHonorific: Spotify is rate limiting requests right now. Try again in a little while.");
             return;
@@ -45,13 +62,10 @@ public class TrackQueueService
             var spotify = await _pollingService.GetAuthenticatedClientAsync(cts.Token).ConfigureAwait(false);
             if (spotify == null)
             {
-                _chat.PrintError("SpotifyHonorific: Not authenticated with Spotify. Use /spotifyhonorific config to log in.");
+                _chat.PrintError("SpotifyHonorific: Couldn't reach Spotify just now, try again in a moment.");
                 return;
             }
 
-            // Both calls go through the auth retry: the spurious 401s that hit
-            // the poll loop hit these too, and without it a transient rejection
-            // tells the user to re-authenticate, which does not help.
             var searchResponse = await _pollingService.RunWithAuthRetryAsync(spotify, s => s.Search
                 .Item(new SearchRequest(SearchRequest.Types.Track, query) { Limit = SEARCH_RESULT_LIMIT }, cts.Token))
                 .ConfigureAwait(false);
@@ -64,9 +78,7 @@ public class TrackQueueService
 
             var track = PickBestMatch(tracks, titleHints ?? [query]);
 
-            // Re-read the client: if the search above recovered from a 401 it
-            // did so onto a fresh one, and starting the queue call from the
-            // rejected client would burn a second refresh to rediscover that.
+            // A search that recovered from a 401 left a fresh client behind; reuse it instead of refreshing again.
             var queueClient = await _pollingService.GetAuthenticatedClientAsync(cts.Token).ConfigureAwait(false) ?? spotify;
             await _pollingService.RunWithAuthRetryAsync(queueClient,
                 s => s.Player.AddToQueue(new PlayerAddToQueueRequest(track.Uri), cts.Token)).ConfigureAwait(false);
@@ -95,8 +107,7 @@ public class TrackQueueService
         }
         catch (APIException e) when (e.Response?.StatusCode == HttpStatusCode.NotFound)
         {
-            // Spotify returns 404 NO_ACTIVE_DEVICE when nothing has played
-            // recently, the queue needs an active playback session to attach to.
+            // Spotify answers 404 NO_ACTIVE_DEVICE when nothing has played recently.
             _pluginLog.Warning(e, "Spotify queue request failed: no active device.");
             _chat.PrintError("SpotifyHonorific: No active Spotify device. Open Spotify and play or pause something first, then try again.");
         }
@@ -107,11 +118,7 @@ public class TrackQueueService
         }
     }
 
-    // Spotify's ranking sometimes puts a different release of the same song
-    // first (e.g. a romanized "Usseewa" over the Japanese-titled "うっせぇわ"
-    // the player's title actually showed). Prefer the result whose name
-    // matches one of the title texts we actually saw, falling back to
-    // Spotify's top hit.
+    // Spotify sometimes ranks another release of the same song first, such as a romanized title.
     internal static FullTrack PickBestMatch(IReadOnlyList<FullTrack> tracks, IReadOnlyList<string> titleHints)
     {
         foreach (var hint in titleHints)

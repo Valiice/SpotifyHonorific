@@ -35,6 +35,80 @@ public class ConfigValidatorTests
         errors.Should().ContainSingle(e => e.Contains("authentication required"));
     }
 
+    [Theory]
+    [InlineData(SongSource.LocalSpotify)]
+    [InlineData(SongSource.LocalAnyPlayer)]
+    public void Defaults_AreValidInLocalModes(SongSource source)
+    {
+        var config = AuthenticatedConfig([.. ActivityConfig.GetDefaults()]);
+        config.SongSource = source;
+        config.ActiveConfigId = config.ActivityConfigs[0].Id;
+
+        ConfigValidator.Validate(config, out var errors).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(SongSource.LocalSpotify)]
+    [InlineData(SongSource.LocalAnyPlayer)]
+    public void LocalModes_NeedNoSpotifyLogin(SongSource source)
+    {
+        var config = AuthenticatedConfig([.. ActivityConfig.GetDefaults()]);
+        config.SpotifyClientId = string.Empty;
+        config.SpotifyRefreshToken = string.Empty;
+        config.SongSource = source;
+
+        ConfigValidator.Validate(config, out var errors).Should().BeTrue();
+    }
+
+    [Fact]
+    public void SpotifyOnlyFieldInActiveTemplate_IsReportedOnlyInLocalModes()
+    {
+        var release = new ActivityConfig { Name = "Release", TitleTemplate = "{{ Activity.Name }} {{ Activity.Album.ReleaseDate }}" };
+        var config = AuthenticatedConfig(release);
+        config.ActiveConfigId = release.Id;
+
+        ConfigValidator.Validate(config, out var accountErrors);
+        config.SongSource = SongSource.LocalSpotify;
+        ConfigValidator.Validate(config, out var offlineErrors);
+
+        accountErrors.Should().BeEmpty();
+        offlineErrors.Should().ContainSingle(e => e.StartsWith("'Release': uses Album.ReleaseDate."));
+    }
+
+    [Fact]
+    public void SpotifyOnlyField_IsReportedForTheFallbackActiveConfig()
+    {
+        var config = AuthenticatedConfig(new ActivityConfig { Name = "Release", TitleTemplate = "{{ Activity.Album.ReleaseDate }}" });
+        config.SongSource = SongSource.LocalSpotify;
+
+        ConfigValidator.Validate(config, out var errors);
+
+        errors.Should().ContainSingle(e => e.StartsWith("'Release': uses Album.ReleaseDate."));
+    }
+
+    [Fact]
+    public void DeletingTheLastConfigThenAddingOne_LeavesNoStaleActiveConfig()
+    {
+        var only = new ActivityConfig { Name = "Only", TitleTemplate = "x" };
+        var config = AuthenticatedConfig(only);
+        config.ActiveConfigId = only.Id;
+
+        config.RemoveConfig(only);
+        config.AddConfigs([new ActivityConfig { Name = "New", TitleTemplate = "x" }]);
+
+        ConfigValidator.Validate(config, out var errors).Should().BeTrue();
+    }
+
+    [Fact]
+    public void CoverArt_IsReportedInEveryMode()
+    {
+        var config = AuthenticatedConfig(new ActivityConfig { Name = "Art", TitleTemplate = "{{ Activity.Album.Images[0].Url }}" });
+
+        ConfigValidator.Validate(config, out var errors);
+
+        errors.Should().ContainSingle(e => e.StartsWith("'Art': Cover art"));
+    }
+
     [Fact]
     public void BrokenTitleTemplate_IsReported()
     {

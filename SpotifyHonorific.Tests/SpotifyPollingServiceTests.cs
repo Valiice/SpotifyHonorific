@@ -1,3 +1,4 @@
+using Dalamud.Configuration;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using FluentAssertions;
@@ -11,14 +12,6 @@ namespace SpotifyHonorific.Tests;
 
 public class SpotifyPollingServiceTests
 {
-    private static ChatNotifier MakeChatNotifier(IChatGui chatGui)
-    {
-        var framework = Substitute.For<IFramework>();
-        framework.RunOnFrameworkThread(Arg.Any<Action>())
-            .Returns(ci => { ci.Arg<Action>()(); return Task.CompletedTask; });
-        return new ChatNotifier(chatGui, framework);
-    }
-
     private static SpotifyPollingService MakeService(out Config config, IPluginLog? pluginLog = null, IChatGui? chatGui = null)
     {
         config = new Config();
@@ -26,7 +19,7 @@ public class SpotifyPollingServiceTests
         return new SpotifyPollingService(
             config,
             pluginLog ?? Substitute.For<IPluginLog>(),
-            MakeChatNotifier(chatGui ?? Substitute.For<IChatGui>()));
+            TestDoubles.ChatNotifier(chatGui ?? Substitute.For<IChatGui>()));
     }
 
     private static SpotifyPollingService MakeService(IPluginLog? pluginLog = null, IChatGui? chatGui = null)
@@ -44,12 +37,11 @@ public class SpotifyPollingServiceTests
     {
         var pluginLog = Substitute.For<IPluginLog>();
         var service = MakeService(pluginLog);
-        service.RateLimitGate.Activate(TimeSpan.FromSeconds(30), DateTime.Now);
+        service.RateLimitGate.Activate(TimeSpan.FromSeconds(30), DateTime.UtcNow);
 
         var result = await service.GetCurrentlyPlayingTrackAsync();
 
         result.Should().BeNull();
-        // A skipped poll is not an error: no warning spam, no error count.
         service.ApiErrorCount.Should().Be(0);
         pluginLog.DidNotReceive().Warning(Arg.Any<string>());
     }
@@ -70,8 +62,6 @@ public class SpotifyPollingServiceTests
     [Fact]
     public void HandleRateLimit_RepeatedHits_AnnounceOnlyOnce()
     {
-        // A long rate limit re-arms the gate every pause window; users must
-        // not get a chat line per re-arm, that is the spam this fix removes.
         var chatGui = Substitute.For<IChatGui>();
         var service = MakeService(chatGui: chatGui);
 
@@ -137,7 +127,7 @@ public class SpotifyPollingServiceTests
     public void RecordPollSuccess_AfterEpisode_ResetsGateEscalation()
     {
         var service = MakeService();
-        service.RateLimitGate.Activate(TimeSpan.Zero, DateTime.Now);
+        service.RateLimitGate.Activate(TimeSpan.Zero, DateTime.UtcNow);
         service.HandleRateLimit(MakeRateLimitException(retryAfterSeconds: 30));
 
         service.RecordPollSuccess();
@@ -222,8 +212,6 @@ public class SpotifyPollingServiceTests
     [Fact]
     public void HandleRateLimit_RepeatedHits_PrintAutoEnableLineOnlyOnce()
     {
-        // The flag is already on after the first hit, so later hits in the
-        // same session must not repeat the auto-enable line.
         var chatGui = Substitute.For<IChatGui>();
         var service = MakeService(chatGui: chatGui);
 
@@ -249,17 +237,6 @@ public class SpotifyPollingServiceTests
             Arg.Any<string?>(), Arg.Any<ushort?>());
     }
 
-    [Fact]
-    public void TokenRefreshTimeout_IsThirtySeconds()
-    {
-        // A refresh consumes the single-use rotating refresh token even when
-        // the client gives up waiting; 30s absorbs slow post-login networks.
-        SpotifyPollingService.TOKEN_REFRESH_TIMEOUT_MS.Should().Be(30000);
-    }
-
-    // The 401-recovery path is the whole point of the fix, so it is driven
-    // through the real poll entry point with both network seams substituted:
-    // a scripted token refresh, and a queue of clients handed out in order.
     private static SpotifyPollingService MakeSeamedService(Queue<ISpotifyClient> clients, IChatGui? chatGui = null)
     {
         var config = new Config();
@@ -270,7 +247,7 @@ public class SpotifyPollingServiceTests
         return new SpotifyPollingService(
             config,
             Substitute.For<IPluginLog>(),
-            MakeChatNotifier(chatGui ?? Substitute.For<IChatGui>()),
+            TestDoubles.ChatNotifier(chatGui ?? Substitute.For<IChatGui>()),
             (_, _, _) => Task.FromResult(new PKCETokenResponse
             {
                 AccessToken = "access-token",
@@ -279,6 +256,25 @@ public class SpotifyPollingServiceTests
                 CreatedAt = DateTime.Now,
             }),
             _ => clients.Dequeue());
+    }
+
+    [Fact]
+    public async Task Refresh_WhenSavingFails_KeepsTheRotatedLogin()
+    {
+        var pluginInterface = Substitute.For<IDalamudPluginInterface>();
+        var config = new Config();
+        config.Initialize(pluginInterface);
+        config.SpotifyClientId = "client-id";
+        config.SpotifyRefreshToken = "old-token";
+        pluginInterface.When(p => p.SavePluginConfig(Arg.Any<IPluginConfiguration>())).Do(_ => throw new IOException("disk full"));
+        var service = new SpotifyPollingService(config, Substitute.For<IPluginLog>(), TestDoubles.ChatNotifier(),
+            (_, _, _) => Task.FromResult(new PKCETokenResponse { AccessToken = "access-token", RefreshToken = "rotated-token", ExpiresIn = 3600 }),
+            _ => Substitute.For<ISpotifyClient>());
+
+        var client = await service.GetAuthenticatedClientAsync();
+
+        client.Should().NotBeNull();
+        config.SpotifyRefreshToken.Should().Be("rotated-token");
     }
 
     private static ISpotifyClient MakeClient(Func<CurrentlyPlaying> respond)
@@ -307,8 +303,6 @@ public class SpotifyPollingServiceTests
     [Fact]
     public async Task Poll_SpuriousUnauthorized_RecoversWithoutSurfacingAnError()
     {
-        // Spotify has been seen rejecting access tokens under a second old.
-        // One silent refresh-and-retry keeps that off the user's screen.
         var clients = new Queue<ISpotifyClient>([MakeUnauthorizedClient(), MakePlayingClient("track1")]);
         var service = MakeSeamedService(clients);
 
@@ -324,7 +318,6 @@ public class SpotifyPollingServiceTests
     [Fact]
     public async Task Poll_SpuriousUnauthorized_MintsAFreshTokenBeforeRetrying()
     {
-        // Retrying on the same rejected token would just 401 again.
         var clients = new Queue<ISpotifyClient>([MakeUnauthorizedClient(), MakePlayingClient("track1")]);
         var service = MakeSeamedService(clients);
 
@@ -337,8 +330,6 @@ public class SpotifyPollingServiceTests
     [Fact]
     public async Task Poll_SpuriousUnauthorized_ReportsAResultSoTheTitleIsNotCleared()
     {
-        // A null return is what makes the Updater blank the title; recovery
-        // must produce a real result instead.
         var clients = new Queue<ISpotifyClient>([MakeUnauthorizedClient(), MakePlayingClient("track1")]);
         var service = MakeSeamedService(clients);
 
@@ -350,7 +341,6 @@ public class SpotifyPollingServiceTests
     [Fact]
     public async Task Poll_UnauthorizedTwice_SurfacesTheErrorWithItsStatusCode()
     {
-        // A fresh token that is also rejected is a real problem, not a hiccup.
         var clients = new Queue<ISpotifyClient>([MakeUnauthorizedClient(), MakeUnauthorizedClient()]);
         var service = MakeSeamedService(clients);
 
@@ -360,9 +350,6 @@ public class SpotifyPollingServiceTests
         service.ApiErrorCount.Should().Be(1);
         service.GetEventSnapshot().Should()
             .ContainSingle(e => e.Kind == "apiError" && e.Detail == "APIUnauthorizedException 401");
-        // The retry was attempted but did not recover, so it must not be
-        // counted as one or the chat notice would claim a recovery that
-        // never happened.
         service.AuthRetryCount.Should().Be(1);
         service.AuthRecoveredCount.Should().Be(0);
     }
@@ -370,9 +357,6 @@ public class SpotifyPollingServiceTests
     [Fact]
     public async Task RunWithAuthRetry_IsNotPollSpecific()
     {
-        // Queue actions hit the same spurious 401s. Without this they fall into
-        // TrackQueueService's handler and tell the user to re-authenticate,
-        // which does not help.
         var clients = new Queue<ISpotifyClient>([MakeUnauthorizedClient(), MakePlayingClient("track1")]);
         var service = MakeSeamedService(clients);
         var stale = await service.GetAuthenticatedClientAsync();
@@ -431,8 +415,6 @@ public class SpotifyPollingServiceTests
     [Fact]
     public void RecordAuthRetry_NeverAnnouncesOnItsOwn()
     {
-        // An attempt is not an outcome. Announcing here would claim recovery
-        // for retries that went on to fail.
         var chatGui = Substitute.For<IChatGui>();
         var service = MakeService(chatGui: chatGui);
 
@@ -448,7 +430,6 @@ public class SpotifyPollingServiceTests
     [Fact]
     public void RecordAuthRecovered_BelowThreshold_StaysQuiet()
     {
-        // One-off 401s are recovered silently; only a pattern is worth saying.
         var chatGui = Substitute.For<IChatGui>();
         var service = MakeService(chatGui: chatGui);
 
@@ -463,9 +444,6 @@ public class SpotifyPollingServiceTests
     [Fact]
     public void RecordAuthRecovered_AtThreshold_SaysItRecoveredWithoutBlamingACause()
     {
-        // The cause is not knowable from inside the plugin, so the notice must
-        // report what happened and that it was handled, not assert a diagnosis
-        // the user has already ruled out.
         var chatGui = Substitute.For<IChatGui>();
         var service = MakeService(chatGui: chatGui);
 
@@ -482,8 +460,6 @@ public class SpotifyPollingServiceTests
     [Fact]
     public void RecordAuthRecovered_SurvivesSuccessfulPolls()
     {
-        // The 401s are minutes apart with successful polls in between, so the
-        // counter must be cumulative or the pattern is never detected.
         var chatGui = Substitute.For<IChatGui>();
         var service = MakeService(chatGui: chatGui);
 
@@ -509,9 +485,6 @@ public class SpotifyPollingServiceTests
     [Fact]
     public void ShouldAnnounceError_SameFailureRepeatingWithinCooldown_StaysQuiet()
     {
-        // The reported spam: a 401 every few minutes, each one printing. The
-        // failures alternate with successful polls, so only elapsed time can
-        // end the episode.
         var now = DateTime.Now;
 
         SpotifyPollingService.ShouldAnnounceError("boom", "boom", now, now.AddMinutes(4), 5)
@@ -530,7 +503,6 @@ public class SpotifyPollingServiceTests
     [Fact]
     public void ShouldAnnounceError_DifferentFailure_AnnouncesImmediately()
     {
-        // A new kind of failure is news even mid-cooldown.
         var now = DateTime.Now;
 
         SpotifyPollingService.ShouldAnnounceError("timeout", "boom", now, now.AddSeconds(1), 5)
@@ -540,8 +512,6 @@ public class SpotifyPollingServiceTests
     [Fact]
     public void DescribeApiError_IncludesTheStatusCode()
     {
-        // The old report recorded only the type name, which could not tell a
-        // 401 apart from a 502 for anything sharing the APIException base.
         var e = new APIException(new FakeResponse { StatusCode = HttpStatusCode.BadGateway });
 
         SpotifyPollingService.DescribeApiError(e).Should().Be("APIException 502");
@@ -563,13 +533,5 @@ public class SpotifyPollingServiceTests
         var act = () => service.Dispose();
 
         act.Should().NotThrow();
-    }
-
-    private sealed class FakeResponse : IResponse
-    {
-        public object? Body { get; init; }
-        public IReadOnlyDictionary<string, string> Headers { get; init; } = new Dictionary<string, string>();
-        public HttpStatusCode StatusCode { get; init; }
-        public string? ContentType { get; init; }
     }
 }

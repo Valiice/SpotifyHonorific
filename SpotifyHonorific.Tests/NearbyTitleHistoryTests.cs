@@ -5,16 +5,18 @@ namespace SpotifyHonorific.Tests;
 
 public class NearbyTitleHistoryTests
 {
+    private static NearbyPlayerId Player(string name, uint homeWorld = 1) => new(name, homeWorld);
+
     [Fact]
     public void Upsert_NewCharacter_AddsEntry()
     {
         var history = new NearbyTitleHistory();
         var seenAt = new DateTime(2026, 7, 3, 12, 0, 0);
 
-        history.Upsert("Va Li", "♪ Track ♪", seenAt);
+        history.Upsert(Player("Test Player"), "♪ Track ♪", seenAt);
 
         history.Entries.Should().ContainSingle();
-        history.Entries[0].CharacterName.Should().Be("Va Li");
+        history.Entries[0].CharacterName.Should().Be("Test Player");
         history.Entries[0].RawTitle.Should().Be("♪ Track ♪");
         history.Entries[0].LastSeen.Should().Be(seenAt);
     }
@@ -23,9 +25,9 @@ public class NearbyTitleHistoryTests
     public void Upsert_ExistingCharacter_UpdatesInPlaceWithoutDuplicating()
     {
         var history = new NearbyTitleHistory();
-        history.Upsert("Va Li", "♪ Old Track ♪", new DateTime(2026, 7, 3, 12, 0, 0));
+        history.Upsert(Player("Test Player"), "♪ Old Track ♪", new DateTime(2026, 7, 3, 12, 0, 0));
 
-        history.Upsert("Va Li", "♪ New Track ♪", new DateTime(2026, 7, 3, 12, 0, 5));
+        history.Upsert(Player("Test Player"), "♪ New Track ♪", new DateTime(2026, 7, 3, 12, 0, 5));
 
         history.Entries.Should().ContainSingle();
         history.Entries[0].RawTitle.Should().Be("♪ New Track ♪");
@@ -40,13 +42,11 @@ public class NearbyTitleHistoryTests
 
         for (var i = 0; i < 100; i++)
         {
-            history.Upsert($"Player{i}", "title", baseTime.AddSeconds(i));
+            history.Upsert(Player($"Player{i}"), "title", baseTime.AddSeconds(i));
         }
         history.Entries.Should().HaveCount(100);
 
-        // Player0 has the oldest LastSeen (baseTime), adding one more new
-        // character beyond the cap should evict it specifically.
-        history.Upsert("Player100", "title", baseTime.AddSeconds(100));
+        history.Upsert(Player("Player100"), "title", baseTime.AddSeconds(100));
 
         history.Entries.Should().HaveCount(100);
         history.Entries.Should().NotContain(e => e.CharacterName == "Player0");
@@ -61,10 +61,10 @@ public class NearbyTitleHistoryTests
 
         for (var i = 0; i < 100; i++)
         {
-            history.Upsert($"Player{i}", "title", baseTime.AddSeconds(i));
+            history.Upsert(Player($"Player{i}"), "title", baseTime.AddSeconds(i));
         }
 
-        history.Upsert("Player50", "updated title", baseTime.AddSeconds(200));
+        history.Upsert(Player("Player50"), "updated title", baseTime.AddSeconds(200));
 
         history.Entries.Should().HaveCount(100);
         history.Entries.Should().Contain(e => e.CharacterName == "Player0");
@@ -79,15 +79,28 @@ public class NearbyTitleHistoryTests
 
         for (var i = 0; i < 100; i++)
         {
-            history.Upsert($"Player{i}", "title", baseTime.AddSeconds(i));
+            history.Upsert(Player($"Player{i}"), "title", baseTime.AddSeconds(i));
         }
-        history.Upsert("Player100", "title", baseTime.AddSeconds(100));
+        history.Upsert(Player("Player100"), "title", baseTime.AddSeconds(100));
 
         history.Entries.Should().NotContain(e => e.CharacterName == "Player0");
 
-        history.Upsert("Player0", "new title", baseTime.AddSeconds(200));
+        history.Upsert(Player("Player0"), "new title", baseTime.AddSeconds(200));
 
         history.Entries.Should().HaveCount(100);
         history.Entries.First(e => e.CharacterName == "Player0").RawTitle.Should().Be("new title");
+    }
+
+    [Fact]
+    public void Upsert_SameNameOnAnotherWorld_AddsSeparateEntry()
+    {
+        var history = new NearbyTitleHistory();
+        var seenAt = new DateTime(2026, 7, 3, 12, 0, 0);
+
+        history.Upsert(Player("Test Player", 1), "♪ First ♪", seenAt);
+        history.Upsert(Player("Test Player", 2), "♪ Second ♪", seenAt);
+
+        history.Entries.Should().HaveCount(2);
+        history.Find(Player("Test Player", 2))!.RawTitle.Should().Be("♪ Second ♪");
     }
 }

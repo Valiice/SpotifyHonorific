@@ -2,6 +2,7 @@ using Dalamud.Configuration;
 using Dalamud.Plugin;
 using Newtonsoft.Json;
 using SpotifyHonorific.Activities;
+using SpotifyHonorific.Utils;
 using System;
 using System.Collections.Generic;
 using System.Runtime.Serialization;
@@ -45,6 +46,16 @@ public class Config : IPluginConfiguration
 
     public bool PauseInDuties { get; set; }
 
+    public SongSource SongSource { get; set; } = SongSource.SpotifyAccount;
+
+    public bool AnyPlayerMusicOnly { get; set; }
+
+    [JsonIgnore]
+    public bool UsesLocalMedia => SongSource != SongSource.SpotifyAccount;
+
+    [JsonIgnore]
+    public bool HasSpotifyLogin => !string.IsNullOrWhiteSpace(SpotifyRefreshToken);
+
     public string? LastSeenVersion { get; set; }
 
     public bool DiscordNoticeDismissed { get; set; }
@@ -87,6 +98,9 @@ public class Config : IPluginConfiguration
     public void Initialize(IDalamudPluginInterface pluginInterface)
     {
         _pluginInterface = pluginInterface;
+        var activeConfigId = ActiveConfigId;
+        KeepActiveConfigValid();
+        if (ActiveConfigId != activeConfigId) Save();
     }
 
     public void Save()
@@ -105,6 +119,58 @@ public class Config : IPluginConfiguration
             var interfaceToUse = _pluginInterface ?? Plugin.PluginInterface;
             interfaceToUse.SavePluginConfig(this);
         }
+    }
+
+    public void AddConfigs(IEnumerable<ActivityConfig> configs)
+    {
+        lock (_syncLock)
+        {
+            ActivityConfigs.AddRange(configs);
+            KeepActiveConfigValid();
+        }
+    }
+
+    public void RemoveConfig(ActivityConfig config)
+    {
+        lock (_syncLock)
+        {
+            ActivityConfigs.Remove(config);
+            KeepActiveConfigValid();
+        }
+    }
+
+    public void RemoveAllConfigs()
+    {
+        lock (_syncLock)
+        {
+            ActivityConfigs.Clear();
+            KeepActiveConfigValid();
+        }
+    }
+
+    public void ReplaceConfig(ActivityConfig current, ActivityConfig replacement)
+    {
+        lock (_syncLock)
+        {
+            var index = ActivityConfigs.IndexOf(current);
+            if (index < 0) return;
+            ActivityConfigs[index] = replacement;
+            KeepActiveConfigValid();
+        }
+    }
+
+    public void SwapConfigs(int indexA, int indexB)
+    {
+        lock (_syncLock)
+        {
+            (ActivityConfigs[indexA], ActivityConfigs[indexB]) = (ActivityConfigs[indexB], ActivityConfigs[indexA]);
+        }
+    }
+
+    private void KeepActiveConfigValid()
+    {
+        if (ValidationHelper.ConfigExists(ActivityConfigs, ActiveConfigId)) return;
+        ActiveConfigId = ActivityConfigs.Count > 0 ? ActivityConfigs[0].Id : string.Empty;
     }
 
     public T WithLock<T>(Func<T> action)

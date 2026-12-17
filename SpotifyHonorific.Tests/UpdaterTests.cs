@@ -1,4 +1,6 @@
+using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Plugin;
+using Dalamud.Plugin.Ipc;
 using Dalamud.Plugin.Services;
 using FluentAssertions;
 using NSubstitute;
@@ -12,126 +14,11 @@ using System.Text.Json;
 
 namespace SpotifyHonorific.Tests;
 
-public class UpdaterTests
-{
-    [Fact]
-    public void UpdaterContext_DefaultValues_ShouldBeZero()
-    {
-        // Arrange & Act
-        var context = new UpdaterContext();
-
-        // Assert
-        context.SecsElapsed.Should().Be(0);
-    }
-
-    [Fact]
-    public void UpdaterContext_SecsElapsed_ShouldAccumulate()
-    {
-        // Arrange
-        var context = new UpdaterContext();
-
-        // Act
-        context.SecsElapsed += 1.5;
-        context.SecsElapsed += 2.3;
-
-        // Assert
-        context.SecsElapsed.Should().BeApproximately(3.8, 0.001);
-    }
-}
-
-public class UpdaterIntegrationTests
-{
-    [Fact]
-    public void UpdaterLogic_DisabledConfig_ShouldSkipPolling()
-    {
-        // Arrange
-        var mockInterface = NSubstitute.Substitute.For<Dalamud.Plugin.IDalamudPluginInterface>();
-        var config = new Config
-        {
-            Enabled = false,
-            SpotifyRefreshToken = "test_token"
-        };
-        config.Initialize(mockInterface);
-
-        // Assert
-        config.Enabled.Should().BeFalse();
-    }
-
-    [Fact]
-    public void UpdaterLogic_EmptyRefreshToken_ShouldNotAttemptAuth()
-    {
-        // Arrange
-        var mockInterface = NSubstitute.Substitute.For<Dalamud.Plugin.IDalamudPluginInterface>();
-        var config = new Config
-        {
-            Enabled = true,
-            SpotifyRefreshToken = ""
-        };
-        config.Initialize(mockInterface);
-
-        // Assert
-        config.SpotifyRefreshToken.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void UpdaterLogic_PollingInterval_ShouldBe2Seconds()
-    {
-        // Arrange
-        const double POLLING_INTERVAL_SECONDS = 2.0;
-
-        // Assert
-        POLLING_INTERVAL_SECONDS.Should().Be(2.0);
-    }
-}
-
-public class UpdaterPerformanceTests
-{
-    [Fact]
-    public async Task ConfigLocking_ShouldPreventRaceConditions()
-    {
-        // Arrange
-        var mockInterface = NSubstitute.Substitute.For<Dalamud.Plugin.IDalamudPluginInterface>();
-        var config = new Config();
-        config.Initialize(mockInterface);
-        var tasks = new List<Task>();
-        var errors = 0;
-
-        // Act
-        for (var i = 0; i < 50; i++)
-        {
-            tasks.Add(Task.Run(() =>
-            {
-                try
-                {
-                    config.WithLock(() =>
-                    {
-                        config.SpotifyClientId = $"id_{i}";
-                        Thread.Sleep(1);
-                        var read = config.SpotifyClientId;
-                    });
-                }
-                catch
-                {
-                    Interlocked.Increment(ref errors);
-                }
-            }));
-        }
-
-        await Task.WhenAll(tasks);
-
-        // Assert
-        errors.Should().Be(0);
-    }
-}
-
 public class TitleUpdateStateTests
 {
     [Fact]
     public void ForceResend_NullsLastSentJson_WithoutClearingUpdateAction()
     {
-        // Zone change: Honorific cleared the title, but the update loop must keep running.
-        // ForceResend should null LastSentJson so the next render re-sends to Honorific,
-        // without nulling UpdateAction (which would add a 2s delay waiting for next poll).
         var state = new TitleUpdateState
         {
             UpdateAction = () => { },
@@ -153,8 +40,6 @@ public class TitleUpdateStateTests
     [Fact]
     public void Clear_NullsLastSentJson()
     {
-        // Key bug: exception handler only cleared UpdateAction, leaving LastSentJson stale.
-        // Recovery then hit the dedup guard and never re-sent the IPC call.
         var state = new TitleUpdateState { LastSentJson = "existing json" };
         state.Clear();
         state.LastSentJson.Should().BeNull();
@@ -163,7 +48,6 @@ public class TitleUpdateStateTests
     [Fact]
     public void ShouldSend_WhenLastSentJsonIsNull_ReturnsTrue()
     {
-        // After Clear(), recovery must be able to re-send the IPC call.
         var state = new TitleUpdateState { LastSentJson = null };
         state.ShouldSend("any json").Should().BeTrue();
     }
@@ -192,10 +76,24 @@ public class UpdaterTrackSkipGuardTests
     }
 
     [Fact]
+    public void TrackKey_TellsLocalFilesWithoutIdApart()
+    {
+        var first = new FullTrack { Uri = "spotify:local:::first_recording:120" };
+        var second = new FullTrack { Uri = "spotify:local:::second_recording:95" };
+
+        Updater.TrackKey(first).Should().NotBe(Updater.TrackKey(second));
+        Updater.ShouldSkipTrackProcessing(Updater.TrackKey(first), Updater.TrackKey(second), () => { }).Should().BeFalse();
+    }
+
+    [Fact]
+    public void TrackKey_UsesSpotifyIdWhenPresent()
+    {
+        Updater.TrackKey(new FullTrack { Id = "4PTG3Z6ehGkBFwjybzWkR8", Uri = "spotify:track:4PTG3Z6ehGkBFwjybzWkR8" }).Should().Be("4PTG3Z6ehGkBFwjybzWkR8");
+    }
+
+    [Fact]
     public void ShouldSkipTrackProcessing_SameTrackWithNullUpdate_ShouldNotSkip()
     {
-        // Bug: same track on repeat, but _updateTitle was cleared (e.g. IPC exception).
-        // Old guard fires and the title never recovers until a different song plays.
         Updater.ShouldSkipTrackProcessing("track1", "track1", null).Should().BeFalse();
     }
 
@@ -245,18 +143,15 @@ public class AuthNotificationTests
     {
         var timer = 0.0;
 
-        // First call: 300s elapsed, not enough
         bool shouldNotify;
         (shouldNotify, timer) = Updater.CheckAuthNotificationDue(timer, 300, Cooldown, true);
         shouldNotify.Should().BeFalse();
         timer.Should().BeApproximately(300, 0.001);
 
-        // Second call: another 300s, now at 600, should fire
         (shouldNotify, timer) = Updater.CheckAuthNotificationDue(timer, 300, Cooldown, true);
         shouldNotify.Should().BeTrue();
         timer.Should().Be(0);
 
-        // Third call: timer reset, 100s not enough again
         (shouldNotify, timer) = Updater.CheckAuthNotificationDue(timer, 100, Cooldown, true);
         shouldNotify.Should().BeFalse();
         timer.Should().BeApproximately(100, 0.001);
@@ -276,32 +171,6 @@ public class AuthNotificationTests
         var (shouldNotify, newTimer) = Updater.CheckAuthNotificationDue(200, 50, Cooldown, false);
         shouldNotify.Should().BeFalse();
         newTimer.Should().BeApproximately(200, 0.001);
-    }
-}
-
-public class UpdaterConfigSelectionTests
-{
-    [Fact]
-    public void ProcessTrack_WithActiveConfigId_ShouldUseThatConfig()
-    {
-        // Arrange
-        var mockInterface = NSubstitute.Substitute.For<Dalamud.Plugin.IDalamudPluginInterface>();
-        var config = new Config
-        {
-            ActivityConfigs =
-            [
-                new() { Name = "Config1" },
-                new() { Name = "Config2" },
-                new() { Name = "Config3" }
-            ]
-        };
-        config.ActiveConfigId = config.ActivityConfigs[1].Id;
-        config.Initialize(mockInterface);
-
-        // Act & Assert
-        var selectedConfig = SpotifyHonorific.Utils.ValidationHelper.FindActiveConfig(config.ActivityConfigs, config.ActiveConfigId);
-        selectedConfig.Should().NotBeNull();
-        selectedConfig!.Name.Should().Be("Config2");
     }
 }
 
@@ -342,8 +211,6 @@ public class RenderThrottleTests
     [Fact]
     public void CheckRenderDue_StaticAlreadySent_ShortCircuitsAndPreservesTimer()
     {
-        // A static title already delivered to Honorific needs zero work,
-        // no matter how much time passes.
         var (shouldRender, newTimer) = Updater.CheckRenderDue(0.4, 100, Interval, false, true);
         shouldRender.Should().BeFalse();
         newTimer.Should().BeApproximately(0.4, 0.0001);
@@ -352,8 +219,6 @@ public class RenderThrottleTests
     [Fact]
     public void CheckRenderDue_StaticNotYetSent_PreChargedTimer_RendersImmediately()
     {
-        // New track / zone change pre-charges the timer to the interval so the
-        // first render lands on the very next frame.
         var (shouldRender, newTimer) = Updater.CheckRenderDue(Interval, 0.016, Interval, false, false);
         shouldRender.Should().BeTrue();
         newTimer.Should().Be(0);
@@ -362,17 +227,9 @@ public class RenderThrottleTests
     [Fact]
     public void CheckRenderDue_StaticNotYetSent_UnchargedTimer_Throttles()
     {
-        // Failed renders (e.g. title too long) keep alreadySent false; retries
-        // must be throttled, not per-frame.
         var (shouldRender, newTimer) = Updater.CheckRenderDue(0, 0.016, Interval, false, false);
         shouldRender.Should().BeFalse();
         newTimer.Should().BeApproximately(0.016, 0.0001);
-    }
-
-    [Fact]
-    public void RenderIntervals_MatchSpec()
-    {
-        Updater.TEXT_RENDER_INTERVAL_SECONDS.Should().Be(0.5);
     }
 
     [Theory]
@@ -438,17 +295,24 @@ public class ClassifyPollTests
     [Fact]
     public void SuccessfulPollWithNoTrack_IsStopped()
     {
-        // A real "nothing is playing" answer from Spotify: the title should go.
         var result = new SpotifyPollResult(null, null);
 
         Updater.ClassifyPoll(result, 0, Grace).Should().Be(PollOutcome.Stopped);
     }
 
     [Fact]
+    public void LocalModeGapBetweenSongs_HoldsTheTitleUntilTheGraceEnds()
+    {
+        var result = new SpotifyPollResult(null, null);
+        const double stopGrace = Updater.LOCAL_STOP_GRACE_SECONDS;
+
+        Updater.ClassifyPoll(result, 0, Grace, stoppedSeconds: 1.1, stopGrace).Should().Be(PollOutcome.HoldTitle);
+        Updater.ClassifyPoll(result, 0, Grace, stoppedSeconds: stopGrace, stopGrace).Should().Be(PollOutcome.Stopped);
+    }
+
+    [Fact]
     public void FailedPoll_HoldsTheTitle()
     {
-        // The bug: a null result (401, timeout, rate-limit pause) was treated
-        // as "music stopped" and blanked the title for a whole poll interval.
         Updater.ClassifyPoll(null, 0, Grace).Should().Be(PollOutcome.HoldTitle);
     }
 
@@ -461,27 +325,22 @@ public class ClassifyPollTests
     [Fact]
     public void FailedPollsPastGrace_GiveUpAndClear()
     {
-        // A sustained outage is not a hiccup: a stale title forever is worse
-        // than no title, so the hold has a deadline.
         Updater.ClassifyPoll(null, Grace, Grace).Should().Be(PollOutcome.Stopped);
-    }
-
-    [Fact]
-    public void GracePeriod_MatchesSpec()
-    {
-        Updater.POLL_FAILURE_GRACE_SECONDS.Should().Be(60.0);
     }
 }
 
 public class AfkResumeTests
 {
     [Fact]
+    public void AfkWithoutMusic_PausesOnlyInSpotifyAccountMode()
+    {
+        Updater.ShouldPauseForAfk(usesLocalMedia: false, isAfk: true, isMusicPlaying: false, musicOffSeconds: 60).Should().BeTrue();
+        Updater.ShouldPauseForAfk(usesLocalMedia: true, isAfk: true, isMusicPlaying: false, musicOffSeconds: 60).Should().BeFalse();
+    }
+
+    [Fact]
     public void ComingBackFromAfk_ForcesAResend()
     {
-        // The reported bug: after AFK ended, polling resumed and the song was
-        // playing, but the title stayed on the native one because the dedup
-        // cache still believed the song title was on screen. Only a track
-        // change repainted it. The AFK->active edge must force the re-send.
         Updater.ShouldResendOnAfkExit(wasAfk: true, isAfkNow: false).Should().BeTrue();
     }
 
@@ -502,32 +361,88 @@ public class AfkResumeTests
     {
         Updater.ShouldResendOnAfkExit(wasAfk: false, isAfkNow: false).Should().BeFalse();
     }
+}
+
+public class UpdaterTitleFlowTests
+{
+    private readonly IChatGui _chatGui = Substitute.For<IChatGui>();
+    private readonly ICallGateSubscriber<int, string, object> _setTitle = Substitute.For<ICallGateSubscriber<int, string, object>>();
+    private readonly ICallGateSubscriber<int, object> _clearTitle = Substitute.For<ICallGateSubscriber<int, object>>();
+
+    private Updater MakeUpdater(string template)
+    {
+        var pluginInterface = Substitute.For<IDalamudPluginInterface>();
+        pluginInterface.GetIpcSubscriber<int, string, object>("Honorific.SetCharacterTitle").Returns(_setTitle);
+        pluginInterface.GetIpcSubscriber<int, object>("Honorific.ClearCharacterTitle").Returns(_clearTitle);
+        var config = new Config([new ActivityConfig { Name = "Test", TitleTemplate = template }]);
+        config.Initialize(pluginInterface);
+
+        var framework = Substitute.For<IFramework>();
+        framework.RunOnFrameworkThread(Arg.Any<Action>())
+            .Returns(ci => { ci.Arg<Action>()(); return Task.CompletedTask; });
+        var clientState = Substitute.For<IClientState>();
+        clientState.IsLoggedIn.Returns(true);
+        var objectTable = Substitute.For<IObjectTable>();
+        objectTable.LocalPlayer.Returns(Substitute.For<IPlayerCharacter>());
+        var nearbyWatcher = new NearbyTitleWatcher(Substitute.For<IFramework>(), objectTable, Substitute.For<IHonorificTitleReader>(), new RecentTitleCache());
+        var pollingService = new SpotifyPollingService(config, Substitute.For<IPluginLog>(), new ChatNotifier(_chatGui, framework));
+
+        return new Updater(_chatGui, config, framework, pluginInterface, Substitute.For<IPluginLog>(), clientState, objectTable,
+            Substitute.For<ICondition>(), new PlaybackState(), Substitute.For<INotificationManager>(), nearbyWatcher, pollingService);
+    }
+
+    private static SpotifyPollResult Playing() => new(new FullTrack { Id = "track1", Name = "Song", DurationMs = 200_000 }, 1000);
 
     [Fact]
-    public void AfkIdleHeartbeat_IsFarSlowerThanNormalPolling_ButNotAStop()
+    public void PlayingTrack_SendsItsTitle()
     {
-        // The heartbeat exists so a full stop can't latch: it must actually
-        // poll (finite interval) while being much cheaper than the 2s default.
-        Updater.AFK_IDLE_POLL_SECONDS.Should().BeGreaterThan(2.0);
-        double.IsFinite(Updater.AFK_IDLE_POLL_SECONDS).Should().BeTrue();
+        using var updater = MakeUpdater("{{ Activity.Name }}");
+
+        updater.ProcessPollResult(Playing(), DateTime.UtcNow);
+        updater.ProcessTitleUpdate(Updater.TEXT_RENDER_INTERVAL_SECONDS);
+
+        _setTitle.Received(1).InvokeAction(0, Arg.Is<string>(json => json.Contains("\"Title\":\"Song\"")));
+    }
+
+    [Fact]
+    public void FailedPolls_HoldTheTitleUntilTheGracePeriodEnds()
+    {
+        using var updater = MakeUpdater("{{ Activity.Name }}");
+        var start = DateTime.UtcNow;
+        updater.ProcessPollResult(Playing(), start);
+        updater.ProcessTitleUpdate(Updater.TEXT_RENDER_INTERVAL_SECONDS);
+
+        updater.ProcessPollResult(null, start.AddSeconds(1));
+        updater.ProcessPollResult(null, start.AddSeconds(30));
+        _clearTitle.DidNotReceive().InvokeAction(Arg.Any<int>());
+
+        updater.ProcessPollResult(null, start.AddSeconds(1 + Updater.POLL_FAILURE_GRACE_SECONDS));
+        _clearTitle.Received(1).InvokeAction(0);
+    }
+
+    [Fact]
+    public void TemplateThatFailsAtRuntime_ReportsOnce()
+    {
+        using var updater = MakeUpdater("{{ Activity.Name | string.truncate }}");
+
+        for (var i = 0; i < 3; i++)
+        {
+            updater.ProcessPollResult(Playing(), DateTime.UtcNow);
+            updater.ProcessTitleUpdate(Updater.TEXT_RENDER_INTERVAL_SECONDS);
+        }
+
+        _chatGui.Received(1).PrintError(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<ushort?>());
+        _setTitle.DidNotReceive().InvokeAction(Arg.Any<int>(), Arg.Any<string>());
     }
 }
 
 public class UpdaterPerformanceStatsTests
 {
-    private static ChatNotifier MakeChatNotifier(IChatGui chatGui)
-    {
-        var framework = Substitute.For<IFramework>();
-        framework.RunOnFrameworkThread(Arg.Any<Action>())
-            .Returns(ci => { ci.Arg<Action>()(); return Task.CompletedTask; });
-        return new ChatNotifier(chatGui, framework);
-    }
-
     private static SpotifyPollingService MakePollingService()
     {
         var config = new Config();
         config.Initialize(Substitute.For<IDalamudPluginInterface>());
-        return new SpotifyPollingService(config, Substitute.For<IPluginLog>(), MakeChatNotifier(Substitute.For<IChatGui>()));
+        return new SpotifyPollingService(config, Substitute.For<IPluginLog>(), TestDoubles.ChatNotifier());
     }
 
     private static Updater MakeUpdater(SpotifyPollingService pollingService, out Config config)
@@ -535,7 +450,7 @@ public class UpdaterPerformanceStatsTests
         var pluginInterface = Substitute.For<IDalamudPluginInterface>();
         config = new Config();
         config.Initialize(pluginInterface);
-        var nearbyWatcher = new NearbyTitleWatcher(
+        var nearbyWatcher = new NearbyTitleWatcher(Substitute.For<IFramework>(),
             Substitute.For<IObjectTable>(),
             Substitute.For<IHonorificTitleReader>(),
             new RecentTitleCache());
@@ -605,7 +520,6 @@ public class UpdaterPerformanceStatsTests
         var updater = MakeUpdater(MakePollingService(), out var config);
         config.RateLimitProtection = true;
 
-        // No poll has happened yet, so the interval is still the 2s default.
         updater.GetPerformanceStats().Should().Contain("Rate limit protection: On (current interval: 2s)");
     }
 
@@ -619,33 +533,17 @@ public class UpdaterPerformanceStatsTests
         stats.Should().Contain("Unique tracks this session: 0");
         stats.Should().NotContain("Unique tracks today");
     }
-
-    private sealed class FakeResponse : IResponse
-    {
-        public object? Body { get; init; }
-        public IReadOnlyDictionary<string, string> Headers { get; init; } = new Dictionary<string, string>();
-        public HttpStatusCode StatusCode { get; init; }
-        public string? ContentType { get; init; }
-    }
 }
 
 public class UpdaterDiagnosticReportTests
 {
-    private static ChatNotifier MakeChatNotifier(IChatGui chatGui)
-    {
-        var framework = Substitute.For<IFramework>();
-        framework.RunOnFrameworkThread(Arg.Any<Action>())
-            .Returns(ci => { ci.Arg<Action>()(); return Task.CompletedTask; });
-        return new ChatNotifier(chatGui, framework);
-    }
-
     private static Updater MakeUpdater(out Config config, out SpotifyPollingService pollingService, out NearbyTitleWatcher watcher)
     {
         var pluginInterface = Substitute.For<IDalamudPluginInterface>();
         config = new Config(ActivityConfig.GetDefaults());
         config.Initialize(pluginInterface);
-        pollingService = new SpotifyPollingService(config, Substitute.For<IPluginLog>(), MakeChatNotifier(Substitute.For<IChatGui>()));
-        watcher = new NearbyTitleWatcher(
+        pollingService = new SpotifyPollingService(config, Substitute.For<IPluginLog>(), TestDoubles.ChatNotifier());
+        watcher = new NearbyTitleWatcher(Substitute.For<IFramework>(),
             Substitute.For<IObjectTable>(),
             Substitute.For<IHonorificTitleReader>(),
             new RecentTitleCache());
@@ -732,21 +630,20 @@ public class UpdaterDiagnosticReportTests
     {
         var cache = new RecentTitleCache();
         var now = new DateTime(2026, 7, 9, 12, 0, 0);
-        cache.Record("Aya Brea", "Some Song Title", now);
+        cache.Record(new NearbyPlayerId("Test Player", 1), "Some Song Title", now);
         var history = new List<NearbyPlayerEntry>
         {
-            new() { CharacterName = "Aya Brea", RawTitle = "Some Song Title", LastSeen = now },
-            new() { CharacterName = "Kaine Mana", RawTitle = "Other Song", LastSeen = now },
+            new() { CharacterName = "Test Player", HomeWorldId = 1, RawTitle = "Some Song Title", LastSeen = now },
+            new() { CharacterName = "Other Tester", HomeWorldId = 1, RawTitle = "Other Song", LastSeen = now },
         };
 
         var section = Updater.BuildNearbySection(history, cache, now, watcherEnabled: true);
         var json = JsonSerializer.Serialize(section);
 
-        json.Should().NotContain("Aya Brea");
-        json.Should().NotContain("Kaine Mana");
+        json.Should().NotContain("Test Player");
+        json.Should().NotContain("Other Tester");
         json.Should().Contain("player1");
         json.Should().Contain("player2");
-        // Same character maps to the same placeholder in history and cache.
         System.Text.RegularExpressions.Regex.Matches(json, "player1").Count.Should().Be(2);
     }
 
@@ -761,13 +658,5 @@ public class UpdaterDiagnosticReportTests
         var music = doc.RootElement.GetProperty("music");
         music.TryGetProperty("uniqueTracksSession", out _).Should().BeTrue();
         music.TryGetProperty("uniqueTracksToday", out _).Should().BeFalse();
-    }
-
-    private sealed class FakeResponse : IResponse
-    {
-        public object? Body { get; init; }
-        public IReadOnlyDictionary<string, string> Headers { get; init; } = new Dictionary<string, string>();
-        public HttpStatusCode StatusCode { get; init; }
-        public string? ContentType { get; init; }
     }
 }

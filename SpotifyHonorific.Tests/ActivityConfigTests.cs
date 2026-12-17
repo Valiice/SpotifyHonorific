@@ -10,10 +10,8 @@ public class ActivityConfigTests
     [Fact]
     public void ActivityConfig_DefaultConstructor_ShouldInitializeProperties()
     {
-        // Arrange & Act
         var config = new ActivityConfig();
 
-        // Assert
         config.Name.Should().BeEmpty();
         config.TitleTemplate.Should().BeEmpty();
         config.IsPrefix.Should().BeFalse();
@@ -24,7 +22,6 @@ public class ActivityConfigTests
     [Fact]
     public void ActivityConfig_Clone_ShouldCreateDeepCopy()
     {
-        // Arrange
         var original = new ActivityConfig
         {
             Name = "Test Config",
@@ -34,10 +31,8 @@ public class ActivityConfigTests
             Glow = new Vector3(0.0f, 1.0f, 0.0f)
         };
 
-        // Act
         var clone = original.Clone();
 
-        // Assert
         clone.Should().NotBeSameAs(original);
         clone.Name.Should().Be(original.Name);
         clone.TitleTemplate.Should().Be(original.TitleTemplate);
@@ -49,19 +44,16 @@ public class ActivityConfigTests
     [Fact]
     public void ActivityConfig_Clone_ModifyingClone_ShouldNotAffectOriginal()
     {
-        // Arrange
         var original = new ActivityConfig
         {
             Name = "Original",
             IsPrefix = false
         };
 
-        // Act
         var clone = original.Clone();
         clone.Name = "Modified";
         clone.IsPrefix = true;
 
-        // Assert
         original.Name.Should().Be("Original");
         original.IsPrefix.Should().BeFalse();
         clone.Name.Should().Be("Modified");
@@ -69,24 +61,10 @@ public class ActivityConfigTests
     }
 
     [Fact]
-    public void ActivityConfig_GetDefaults_ShouldReturnConfigList()
-    {
-        // Act
-        var defaults = ActivityConfig.GetDefaults();
-
-        // Assert
-        defaults.Should().NotBeNull();
-        defaults.Should().NotBeEmpty();
-        defaults.Should().HaveCountGreaterThanOrEqualTo(1);
-    }
-
-    [Fact]
     public void ActivityConfig_GetDefaults_ShouldContainSpotifyConfig()
     {
-        // Act
         var defaults = ActivityConfig.GetDefaults();
 
-        // Assert
         var spotifyConfig = defaults.FirstOrDefault(c => c.Name.Contains("Spotify"));
         spotifyConfig.Should().NotBeNull();
         spotifyConfig.TitleTemplate.Should().NotBeEmpty();
@@ -95,11 +73,9 @@ public class ActivityConfigTests
     [Fact]
     public void ActivityConfig_GetDefaults_ShouldReturnIndependentCopies()
     {
-        // Act
         var defaults1 = ActivityConfig.GetDefaults();
         var defaults2 = ActivityConfig.GetDefaults();
 
-        // Assert
         defaults1.Should().NotBeSameAs(defaults2);
         defaults1[0].Should().NotBeSameAs(defaults2[0]);
     }
@@ -107,18 +83,15 @@ public class ActivityConfigTests
     [Fact]
     public void ActivityConfig_GetDefaults_ModifyingReturnedList_ShouldNotAffectSubsequentCalls()
     {
-        // Arrange
         var firstCall = ActivityConfig.GetDefaults();
         var originalCount = firstCall.Count;
         var originalName = firstCall[0].Name;
 
-        // Act
         firstCall[0].Name = "Modified Name";
         firstCall.Add(new ActivityConfig { Name = "Added Config" });
 
         var secondCall = ActivityConfig.GetDefaults();
 
-        // Assert
         secondCall.Should().HaveCount(originalCount);
         secondCall[0].Name.Should().Be(originalName);
     }
@@ -130,6 +103,24 @@ public class ActivityConfigTests
 
         imported.Should().BeTrue();
         config!.TitleTemplate.Should().Be("x");
+    }
+
+    [Fact]
+    public void TryImportFromJson_NullTextFields_BecomeEmpty()
+    {
+        ActivityConfig.TryImportFromJson("""{"Name":null,"TitleTemplate":null}""", out var config, out _).Should().BeTrue();
+
+        config!.Name.Should().BeEmpty();
+        config.TitleTemplate.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void DisplayName_GivesBlankNamesOneLabel()
+    {
+        var config = new ActivityConfig { Name = "  " };
+
+        config.DisplayName().Should().Be("(Blank)");
+        new ActivityConfig { Name = "Mine" }.DisplayName().Should().Be("Mine");
     }
 
     [Fact]

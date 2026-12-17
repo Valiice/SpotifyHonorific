@@ -55,30 +55,24 @@ public sealed class Plugin : IDalamudPlugin
         Config.Initialize(PluginInterface);
         Diagnostics.Start(Config.DebugTrace);
 
-        if (string.IsNullOrEmpty(Config.ActiveConfigId) && Config.ActivityConfigs.Count > 0)
-        {
-            Config.ActiveConfigId = Config.ActivityConfigs[0].Id;
-            Config.Save();
-        }
-
         PlaybackState = new PlaybackState();
         HonorificTitleReader = new HonorificTitleReader(PluginInterface, PluginLog);
         RecentTitleCache = new RecentTitleCache();
-        NearbyTitleWatcher = new NearbyTitleWatcher(ObjectTable, HonorificTitleReader, RecentTitleCache);
+        NearbyTitleWatcher = new NearbyTitleWatcher(Framework, ObjectTable, HonorificTitleReader, RecentTitleCache);
         var chatNotifier = new ChatNotifier(ChatGui, Framework);
         SpotifyPollingService = new SpotifyPollingService(Config, PluginLog, chatNotifier);
         Updater = new(ChatGui, Config, Framework, PluginInterface, PluginLog, ClientState, ObjectTable, Condition, PlaybackState, NotificationManager, NearbyTitleWatcher, SpotifyPollingService);
         TrackQueueService = new TrackQueueService(SpotifyPollingService, PluginLog, chatNotifier);
-        NearbyTrackContextMenu = new NearbyTrackContextMenu(ContextMenu, HonorificTitleReader, RecentTitleCache, TrackQueueService, PluginLog, ChatGui);
+        NearbyTrackContextMenu = new NearbyTrackContextMenu(ContextMenu, HonorificTitleReader, RecentTitleCache, TrackQueueService);
         SpotifyAuthenticator = new SpotifyAuthenticator(Config, PluginLog);
-        var nearbyListeningView = new NearbyListeningView(NearbyTitleWatcher, RecentTitleCache, TrackQueueService, ChatGui);
+        var nearbyListeningView = new NearbyListeningView(NearbyTitleWatcher, RecentTitleCache, TrackQueueService);
         var current = typeof(Plugin).Assembly.GetName().Version ?? new Version();
         var all = LoadChangelog();
         // Dev builds keep the csproj version, so notes for the next release would otherwise be hidden.
         var releases = PluginInterface.IsDev ? all : Changelog.Shipped(all, current);
         var seenUpTo = releases.Select(r => r.Version).Append(current).Max()!;
         ChangelogWindow = new ChangelogWindow(releases, Config, () => MarkSeen(Config, seenUpTo));
-        ConfigWindow = new ConfigWindow(Config, new(), Updater, SpotifyAuthenticator, SpotifyPollingService, PlaybackState, nearbyListeningView);
+        ConfigWindow = new ConfigWindow(Config, new(), Updater, SpotifyAuthenticator, SpotifyPollingService, PlaybackState, nearbyListeningView, ChatGui);
         NearbyListeningWindow = new NearbyListeningWindow(nearbyListeningView);
 
         WindowSystem.AddWindow(ConfigWindow);
@@ -117,6 +111,11 @@ public sealed class Plugin : IDalamudPlugin
                 ["discord-reset"] = () => Config.DiscordNoticeDismissed = false,
                 ["trace-on"] = () => Diagnostics.Enabled = true,
                 ["trace-off"] = () => Diagnostics.Enabled = false,
+                ["source-account"] = () => { Config.SongSource = SongSource.SpotifyAccount; Config.Save(); },
+                ["source-offline"] = () => { Config.SongSource = SongSource.LocalSpotify; Config.Save(); },
+                ["ask-any-player"] = () => ConfigWindow.AskAnyPlayer(),
+                ["source-any"] = () => { Config.SongSource = SongSource.LocalAnyPlayer; Config.Save(); },
+                ["linux-beta-preview"] = () => ConfigWindow.PreviewLinuxBeta = !ConfigWindow.PreviewLinuxBeta,
             });
     }
 
@@ -132,6 +131,7 @@ public sealed class Plugin : IDalamudPlugin
         NearbyTrackContextMenu.Dispose();
         SpotifyAuthenticator.Dispose();
         Updater.Dispose();
+        NearbyTitleWatcher.Dispose();
         SpotifyPollingService.Dispose();
     }
 
@@ -166,6 +166,7 @@ public sealed class Plugin : IDalamudPlugin
         discordDismissed = Config.DiscordNoticeDismissed,
         showHeaderLinks = Config.ShowHeaderLinks,
         trace = Diagnostics.Enabled,
+        songSource = Config.SongSource.ToString(),
     };
 
     private static IReadOnlyList<Release> LoadChangelog()

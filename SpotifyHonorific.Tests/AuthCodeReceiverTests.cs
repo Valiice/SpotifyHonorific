@@ -90,6 +90,18 @@ public class AuthCodeReceiverTests
     }
 
     [Fact]
+    public async Task ListenerThatFailsWhileWaiting_StillAcceptsPastedUrl()
+    {
+        using var receiver = new AuthCodeReceiver(FreeLocalUri(), "callback");
+
+        var waiting = receiver.WaitForCodeAsync(new CancellationTokenSource(Timeout).Token);
+        receiver.SubmitPastedUrl("http://127.0.0.1:5000/callback?code=from-paste");
+
+        (await waiting).Should().Be("from-paste");
+        receiver.ListenerError.Should().NotBeNull();
+    }
+
+    [Fact]
     public void PastedUrlWithoutCode_IsRejected()
     {
         using var receiver = new AuthCodeReceiver(FreeLocalUri(), "callback");

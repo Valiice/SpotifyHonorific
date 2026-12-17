@@ -1,6 +1,7 @@
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility.Raii;
 using Scriban;
+using SpotifyAPI.Web;
 using SpotifyHonorific.Activities;
 using SpotifyHonorific.Core;
 using SpotifyHonorific.Updaters;
@@ -10,7 +11,7 @@ using System.Numerics;
 
 namespace SpotifyHonorific.Windows;
 
-// Rendering a template is too slow to do every frame, so the result is kept until its inputs change or it is due for a refresh.
+// Rendering a template is too slow to do every frame, so the result is kept until its inputs change or a live track's progress moves on.
 internal sealed class TemplatePreview
 {
     private const double RefreshSeconds = 0.25;
@@ -18,20 +19,39 @@ internal sealed class TemplatePreview
     private static readonly string OverLengthWarning =
         $"⚠ Title is over {TitleRenderingService.MAX_TITLE_LENGTH} characters and will be cut short. Use 'string.truncate' to choose where.";
 
-    private static readonly object MockTrack = new
+    private const string MockName = "Never Gonna Give You Up";
+    private const string MockArtist = "Rick Astley";
+    private const string MockAlbum = "Whenever You Need Somebody";
+    private const int MockDurationMs = 213000;
+
+    private static readonly FullTrack SpotifyMockTrack = new()
     {
-        Name = "Never Gonna Give You Up",
-        Artists = new[]
+        Id = "4PTG3Z6ehGkBFwjybzWkR8",
+        Uri = "spotify:track:4PTG3Z6ehGkBFwjybzWkR8",
+        Name = MockName,
+        Artists = [new SimpleArtist { Name = MockArtist, Id = "0gxyHStUsqpMadRV0Di1Qt", ExternalUrls = new() { ["spotify"] = "https://open.spotify.com/artist/0gxyHStUsqpMadRV0Di1Qt" } }],
+        Album = new SimpleAlbum
         {
-            new { Name = "Rick Astley" }
+            Name = MockAlbum,
+            AlbumType = "album",
+            ReleaseDate = "1987-11-12",
+            TotalTracks = 10,
+            Images = [new Image { Url = string.Empty }],
+            Artists = [new SimpleArtist { Name = MockArtist }],
+            ExternalUrls = new() { ["spotify"] = "https://open.spotify.com/album/6eUW0wxWtzkFdaEFsTJto6" },
         },
-        Album = new { Name = "Whenever You Need Somebody" },
-        DurationMs = 213000,
-        Popularity = 85
+        DurationMs = MockDurationMs,
+        TrackNumber = 1,
+        DiscNumber = 1,
+        ExternalUrls = new() { ["spotify"] = "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8" },
+        PreviewUrl = string.Empty,
     };
 
+    private static readonly FullTrack LocalMockTrack = LocalMediaSource.ToTrack(new MediaTrack(
+        "Spotify.exe", MockName, [MockArtist], MockAlbum, TimeSpan.Zero, TimeSpan.FromMilliseconds(MockDurationMs), DateTimeOffset.UnixEpoch));
+
     private ActivityConfig? _config;
-    private object? _track;
+    private FullTrack? _track;
     private string _titleSource = string.Empty;
     private Template? _titleTemplate;
     private double _renderedAt;
@@ -42,14 +62,14 @@ internal sealed class TemplatePreview
     private bool _fits;
     private bool _isMock;
 
-    public void Draw(ActivityConfig config, PlaybackState playbackState)
+    public void Draw(ActivityConfig config, PlaybackState playbackState, bool usesLocalMedia)
     {
         ImGui.Separator();
         ImGui.TextColored(Theme.Muted, "LIVE PREVIEW");
         ImGui.Spacing();
         using var indent = ImRaii.PushIndent(Indent);
 
-        Refresh(config, playbackState);
+        Refresh(config, playbackState, usesLocalMedia);
 
         if (_error != null)
         {
@@ -82,14 +102,16 @@ internal sealed class TemplatePreview
         }
     }
 
-    private void Refresh(ActivityConfig config, PlaybackState playbackState)
+    private void Refresh(ActivityConfig config, PlaybackState playbackState, bool usesLocalMedia)
     {
-        var track = (object?)playbackState.CurrentTrack ?? MockTrack;
+        var isMock = playbackState.CurrentTrack == null;
+        var track = playbackState.CurrentTrack ?? (usesLocalMedia ? LocalMockTrack : SpotifyMockTrack);
         var now = ImGui.GetTime();
         var inputsUnchanged = ReferenceEquals(config, _config)
             && ReferenceEquals(track, _track)
             && config.TitleTemplate == _titleSource;
-        if (inputsUnchanged && (!TemplateHelper.IsTimeDependent(config) || now - _renderedAt < RefreshSeconds)) return;
+        var progressMoves = !isMock && playbackState.TrackStartedAt != null && TemplateHelper.UsesProgress(config.TitleTemplate);
+        if (inputsUnchanged && (!progressMoves || now - _renderedAt < RefreshSeconds)) return;
 
         if (_titleTemplate == null || config.TitleTemplate != _titleSource)
         {
@@ -100,7 +122,7 @@ internal sealed class TemplatePreview
         _track = track;
         _titleSource = config.TitleTemplate;
         _renderedAt = now;
-        _isMock = ReferenceEquals(track, MockTrack);
+        _isMock = isMock;
 
         try
         {
@@ -112,7 +134,7 @@ internal sealed class TemplatePreview
         }
     }
 
-    private void Render(object track, PlaybackState playbackState)
+    private void Render(FullTrack track, PlaybackState playbackState)
     {
         if (_titleTemplate!.HasErrors)
         {
@@ -122,7 +144,7 @@ internal sealed class TemplatePreview
 
         var context = new UpdaterContext { SecsElapsed = 0, TrackStartedAt = _isMock ? null : playbackState.TrackStartedAt };
         var activity = TitleRenderingService.CreateActivity(track, context);
-        var title = _titleTemplate.Render(new { Activity = activity, Context = context }, member => member.Name);
+        var title = TitleRenderingService.Render(_titleTemplate, activity, context);
 
         _error = null;
         if (title == _title && _lengthLabel.Length > 0) return;

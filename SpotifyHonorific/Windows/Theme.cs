@@ -19,6 +19,7 @@ internal static class Theme
     public static readonly Vector4 Track = new(1f, 1f, 1f, 0.08f);
     public static readonly Vector4 Hover = new(1f, 1f, 1f, 0.16f);
     public static readonly Vector4 Pressed = new(1f, 1f, 1f, 0.24f);
+    public static readonly Vector4 Shade = new(0.2f, 0.2f, 0.2f, 0.2f);
     public static readonly Vector4 Bright = new(0.93f, 0.94f, 0.97f, 1f);
     public static readonly Vector4 Muted = new(0.56f, 0.59f, 0.66f, 1f);
     public static readonly Vector4 Amber = new(0.98f, 0.69f, 0.28f, 1f);

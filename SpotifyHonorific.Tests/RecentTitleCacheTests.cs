@@ -8,14 +8,16 @@ public class RecentTitleCacheTests
 {
     private static readonly DateTime BaseTime = new(2026, 7, 4, 12, 0, 0);
 
+    private static NearbyPlayerId P(string name, uint homeWorld = 1) => new(name, homeWorld);
+
     [Fact]
     public void Record_PlaceholderText_NotRecorded()
     {
         var cache = new RecentTitleCache();
 
-        cache.Record("Xm'zora Tia", "Listening to Spotify", BaseTime);
+        cache.Record(P("Test Player"), "Listening to Spotify", BaseTime);
 
-        cache.BuildSearchQuery("Xm'zora Tia", BaseTime).Should().BeNull();
+        cache.BuildSearchQuery(P("Test Player"), BaseTime, null).Should().BeNull();
     }
 
     [Fact]
@@ -23,9 +25,9 @@ public class RecentTitleCacheTests
     {
         var cache = new RecentTitleCache();
 
-        cache.Record("Xm'zora Tia", "DECADANCE", BaseTime);
+        cache.Record(P("Test Player"), "DECADANCE", BaseTime);
 
-        cache.BuildSearchQuery("Xm'zora Tia", BaseTime).Should().Be("DECADANCE");
+        cache.BuildSearchQuery(P("Test Player"), BaseTime, null)!.Text.Should().Be("DECADANCE");
     }
 
     [Fact]
@@ -35,11 +37,11 @@ public class RecentTitleCacheTests
 
         for (var seconds = 0; seconds <= 84; seconds += 3)
         {
-            cache.Record("Autumn Tears", "Dead Boy Faceless 1-7", BaseTime.AddSeconds(seconds));
+            cache.Record(P("Alpha Tester"), "Dead Boy Faceless 1-7", BaseTime.AddSeconds(seconds));
         }
-        cache.Record("Autumn Tears", "Catch Em Fore They Slice", BaseTime.AddSeconds(87));
+        cache.Record(P("Alpha Tester"), "Catch Em Fore They Slice", BaseTime.AddSeconds(87));
 
-        cache.BuildSearchQuery("Autumn Tears", BaseTime.AddSeconds(87)).Should().Be("Catch Em Fore They Slice");
+        cache.BuildSearchQuery(P("Alpha Tester"), BaseTime.AddSeconds(87), null)!.Text.Should().Be("Catch Em Fore They Slice");
     }
 
     [Fact]
@@ -49,11 +51,11 @@ public class RecentTitleCacheTests
 
         for (var seconds = 0; seconds <= 18; seconds += 3)
         {
-            cache.Record("Long Phases", "Here All Night", BaseTime.AddSeconds(seconds));
+            cache.Record(P("Beta Tester"), "Here All Night", BaseTime.AddSeconds(seconds));
         }
-        cache.Record("Long Phases", "Demi Lovato", BaseTime.AddSeconds(21));
+        cache.Record(P("Beta Tester"), "Demi Lovato", BaseTime.AddSeconds(21));
 
-        cache.BuildSearchQuery("Long Phases", BaseTime.AddSeconds(21)).Should().Be("Here All Night Demi Lovato");
+        cache.BuildSearchQuery(P("Beta Tester"), BaseTime.AddSeconds(21), null)!.Text.Should().Be("Here All Night Demi Lovato");
     }
 
     [Fact]
@@ -63,12 +65,12 @@ public class RecentTitleCacheTests
 
         for (var seconds = 0; seconds <= 84; seconds += 3)
         {
-            cache.Record("Autumn Tears", "Dead Boy Faceless 1-7", BaseTime.AddSeconds(seconds));
+            cache.Record(P("Alpha Tester"), "Dead Boy Faceless 1-7", BaseTime.AddSeconds(seconds));
         }
-        cache.Record("Autumn Tears", "Catch Em Fore They Slice", BaseTime.AddSeconds(87));
-        cache.Record("Autumn Tears", "Faceless 1-7", BaseTime.AddSeconds(97));
+        cache.Record(P("Alpha Tester"), "Catch Em Fore They Slice", BaseTime.AddSeconds(87));
+        cache.Record(P("Alpha Tester"), "Faceless 1-7", BaseTime.AddSeconds(97));
 
-        cache.BuildSearchQuery("Autumn Tears", BaseTime.AddSeconds(97)).Should().Be("Catch Em Fore They Slice Faceless 1-7");
+        cache.BuildSearchQuery(P("Alpha Tester"), BaseTime.AddSeconds(97), null)!.Text.Should().Be("Catch Em Fore They Slice Faceless 1-7");
     }
 
     [Fact]
@@ -76,10 +78,10 @@ public class RecentTitleCacheTests
     {
         var cache = new RecentTitleCache();
 
-        cache.Record("Xm'zora Tia", "DECADANCE", BaseTime);
-        cache.Record("Xm'zora Tia", "MEJIBRAY", BaseTime.AddSeconds(10));
+        cache.Record(P("Test Player"), "DECADANCE", BaseTime);
+        cache.Record(P("Test Player"), "MEJIBRAY", BaseTime.AddSeconds(10));
 
-        cache.BuildSearchQuery("Xm'zora Tia", BaseTime.AddSeconds(10)).Should().Be("DECADANCE MEJIBRAY");
+        cache.BuildSearchQuery(P("Test Player"), BaseTime.AddSeconds(10), null)!.Text.Should().Be("DECADANCE MEJIBRAY");
     }
 
     [Fact]
@@ -87,11 +89,11 @@ public class RecentTitleCacheTests
     {
         var cache = new RecentTitleCache();
 
-        cache.Record("Xm'zora Tia", "DECADANCE", BaseTime);
-        cache.Record("Xm'zora Tia", "DECADANCE", BaseTime.AddSeconds(3));
-        cache.Record("Xm'zora Tia", "DECADANCE", BaseTime.AddSeconds(6));
+        cache.Record(P("Test Player"), "DECADANCE", BaseTime);
+        cache.Record(P("Test Player"), "DECADANCE", BaseTime.AddSeconds(3));
+        cache.Record(P("Test Player"), "DECADANCE", BaseTime.AddSeconds(6));
 
-        cache.BuildSearchQuery("Xm'zora Tia", BaseTime.AddSeconds(6)).Should().Be("DECADANCE");
+        cache.BuildSearchQuery(P("Test Player"), BaseTime.AddSeconds(6), null)!.Text.Should().Be("DECADANCE");
     }
 
     [Fact]
@@ -99,11 +101,11 @@ public class RecentTitleCacheTests
     {
         var cache = new RecentTitleCache();
 
-        cache.Record("Xm'zora Tia", "First", BaseTime);
-        cache.Record("Xm'zora Tia", "Second", BaseTime.AddSeconds(10));
-        cache.Record("Xm'zora Tia", "Third", BaseTime.AddSeconds(20));
+        cache.Record(P("Test Player"), "First", BaseTime);
+        cache.Record(P("Test Player"), "Second", BaseTime.AddSeconds(10));
+        cache.Record(P("Test Player"), "Third", BaseTime.AddSeconds(20));
 
-        cache.BuildSearchQuery("Xm'zora Tia", BaseTime.AddSeconds(20)).Should().Be("Third");
+        cache.BuildSearchQuery(P("Test Player"), BaseTime.AddSeconds(20), null)!.Text.Should().Be("Third");
     }
 
     [Fact]
@@ -117,8 +119,8 @@ public class RecentTitleCacheTests
         {
             var phase = second % 30;
             var title = phase < 10 ? "Listening to Spotify" : phase < 20 ? "Sao Paulo" : "The Weeknd";
-            cache.Record("Max Impala", title, BaseTime.AddSeconds(second));
-            if (second >= 21) seen.Add(cache.DescribeSong("Max Impala", BaseTime.AddSeconds(second)));
+            cache.Record(P("Gamma Tester"), title, BaseTime.AddSeconds(second));
+            if (second >= 21) seen.Add(cache.DescribeSong(P("Gamma Tester"), BaseTime.AddSeconds(second)));
         }
 
         seen.Should().Equal("Sao Paulo · The Weeknd");
@@ -128,13 +130,13 @@ public class RecentTitleCacheTests
     public void SongChange_NeverPairsTheOldSongWithTheNewOne()
     {
         var cache = new RecentTitleCache();
-        cache.Record("Max Impala", "Sao Paulo", BaseTime);
-        cache.Record("Max Impala", "The Weeknd", BaseTime.AddSeconds(10));
-        cache.Record("Max Impala", "Sao Paulo", BaseTime.AddSeconds(20));
+        cache.Record(P("Gamma Tester"), "Sao Paulo", BaseTime);
+        cache.Record(P("Gamma Tester"), "The Weeknd", BaseTime.AddSeconds(10));
+        cache.Record(P("Gamma Tester"), "Sao Paulo", BaseTime.AddSeconds(20));
 
-        cache.Record("Max Impala", "Timeless", BaseTime.AddSeconds(23));
+        cache.Record(P("Gamma Tester"), "Timeless", BaseTime.AddSeconds(23));
 
-        cache.BuildSearchQuery("Max Impala", BaseTime.AddSeconds(23)).Should().Be("Timeless");
+        cache.BuildSearchQuery(P("Gamma Tester"), BaseTime.AddSeconds(23), null)!.Text.Should().Be("Timeless");
     }
 
     [Fact]
@@ -142,14 +144,14 @@ public class RecentTitleCacheTests
     {
         var cache = new RecentTitleCache();
 
-        cache.Record("Xm'zora Tia", "TrackA", BaseTime);
-        cache.Record("Xm'zora Tia", "ArtistB", BaseTime.AddSeconds(5));
-        cache.Record("Xm'zora Tia", "TrackA", BaseTime.AddSeconds(10));
-        cache.Record("Xm'zora Tia", "TrackC", BaseTime.AddSeconds(15));
+        cache.Record(P("Test Player"), "TrackA", BaseTime);
+        cache.Record(P("Test Player"), "ArtistB", BaseTime.AddSeconds(5));
+        cache.Record(P("Test Player"), "TrackA", BaseTime.AddSeconds(10));
+        cache.Record(P("Test Player"), "TrackC", BaseTime.AddSeconds(15));
 
-        cache.GetFreshSamples("Xm'zora Tia", BaseTime.AddSeconds(15))
+        cache.GetFreshSamples(P("Test Player"), BaseTime.AddSeconds(15))
             .Should().Equal("TrackC");
-        cache.BuildSearchQuery("Xm'zora Tia", BaseTime.AddSeconds(15)).Should().Be("TrackC");
+        cache.BuildSearchQuery(P("Test Player"), BaseTime.AddSeconds(15), null)!.Text.Should().Be("TrackC");
     }
 
     [Fact]
@@ -157,7 +159,7 @@ public class RecentTitleCacheTests
     {
         var cache = new RecentTitleCache();
 
-        cache.BuildSearchQuery("Xm'zora Tia", BaseTime).Should().BeNull();
+        cache.BuildSearchQuery(P("Test Player"), BaseTime, null).Should().BeNull();
     }
 
     [Fact]
@@ -165,9 +167,9 @@ public class RecentTitleCacheTests
     {
         var cache = new RecentTitleCache();
 
-        cache.Record("Xm'zora Tia", "DECADANCE", BaseTime);
+        cache.Record(P("Test Player"), "DECADANCE", BaseTime);
 
-        cache.BuildSearchQuery("Xm'zora Tia", BaseTime.AddSeconds(41)).Should().BeNull();
+        cache.BuildSearchQuery(P("Test Player"), BaseTime.AddSeconds(41), null).Should().BeNull();
     }
 
     [Fact]
@@ -175,38 +177,33 @@ public class RecentTitleCacheTests
     {
         var cache = new RecentTitleCache();
 
-        cache.Record("Xm'zora Tia", "DECADANCE", BaseTime);
-        cache.Record("Va Li", "Traffic - Radio Edit", BaseTime);
+        cache.Record(P("Test Player"), "DECADANCE", BaseTime);
+        cache.Record(P("Delta Tester"), "Traffic - Radio Edit", BaseTime);
 
-        cache.BuildSearchQuery("Xm'zora Tia", BaseTime).Should().Be("DECADANCE");
-        cache.BuildSearchQuery("Va Li", BaseTime).Should().Be("Traffic - Radio Edit");
+        cache.BuildSearchQuery(P("Test Player"), BaseTime, null)!.Text.Should().Be("DECADANCE");
+        cache.BuildSearchQuery(P("Delta Tester"), BaseTime, null)!.Text.Should().Be("Traffic - Radio Edit");
     }
 
     [Fact]
     public void BuildSearchQuery_NewestSampleHasTrackArtistPattern_UsedAloneWithoutOlderSample()
     {
-        // The person changed songs: an old bare sample is still cached when a
-        // complete "Track - Artist" title arrives. Combining them corrupted
-        // the search (queued a wrong song by the leftover artist).
         var cache = new RecentTitleCache();
 
-        cache.Record("Maki Shimada", "AGORA", BaseTime);
-        cache.Record("Maki Shimada", "FATE - Alan Walker Ava Max", BaseTime.AddSeconds(10));
+        cache.Record(P("Alpha Tester"), "AGORA", BaseTime);
+        cache.Record(P("Alpha Tester"), "FATE - Alan Walker Ava Max", BaseTime.AddSeconds(10));
 
-        cache.BuildSearchQuery("Maki Shimada", BaseTime.AddSeconds(10)).Should().Be("FATE - Alan Walker Ava Max");
+        cache.BuildSearchQuery(P("Alpha Tester"), BaseTime.AddSeconds(10), null)!.Text.Should().Be("FATE - Alan Walker Ava Max");
     }
 
     [Fact]
     public void BuildSearchQuery_SamplesFurtherApartThanOneCycle_OnlyNewestUsed()
     {
-        // A gap larger than one template cycle (~15s between phases) likely
-        // straddles a song change, so the older sample must not be joined in.
         var cache = new RecentTitleCache();
 
-        cache.Record("Xm'zora Tia", "Old Song Leftover", BaseTime);
-        cache.Record("Xm'zora Tia", "MEJIBRAY", BaseTime.AddSeconds(20));
+        cache.Record(P("Test Player"), "Old Song Leftover", BaseTime);
+        cache.Record(P("Test Player"), "MEJIBRAY", BaseTime.AddSeconds(20));
 
-        cache.BuildSearchQuery("Xm'zora Tia", BaseTime.AddSeconds(20)).Should().Be("MEJIBRAY");
+        cache.BuildSearchQuery(P("Test Player"), BaseTime.AddSeconds(20), null)!.Text.Should().Be("MEJIBRAY");
     }
 
     [Fact]
@@ -214,9 +211,9 @@ public class RecentTitleCacheTests
     {
         var cache = new RecentTitleCache();
 
-        cache.Record("Maki Shimada", TitleTextCleaner.Clean("02:56 / 04:04"), BaseTime);
+        cache.Record(P("Alpha Tester"), TitleTextCleaner.Clean("02:56 / 04:04"), BaseTime);
 
-        cache.BuildSearchQuery("Maki Shimada", BaseTime).Should().BeNull();
+        cache.BuildSearchQuery(P("Alpha Tester"), BaseTime, null).Should().BeNull();
     }
 
     [Fact]
@@ -224,10 +221,10 @@ public class RecentTitleCacheTests
     {
         var cache = new RecentTitleCache();
 
-        cache.Record("Maki Shimada", "The Phoenix", BaseTime);
-        cache.Record("Maki Shimada", TitleTextCleaner.Clean("02:56 / 04:04"), BaseTime.AddSeconds(10));
+        cache.Record(P("Alpha Tester"), "The Phoenix", BaseTime);
+        cache.Record(P("Alpha Tester"), TitleTextCleaner.Clean("02:56 / 04:04"), BaseTime.AddSeconds(10));
 
-        cache.BuildSearchQuery("Maki Shimada", BaseTime.AddSeconds(10)).Should().Be("The Phoenix");
+        cache.BuildSearchQuery(P("Alpha Tester"), BaseTime.AddSeconds(10), null)!.Text.Should().Be("The Phoenix");
     }
 
     [Fact]
@@ -235,9 +232,9 @@ public class RecentTitleCacheTests
     {
         var cache = new RecentTitleCache();
 
-        cache.Record("Xm'zora Tia", "Listening to Spotify", BaseTime);
+        cache.Record(P("Test Player"), "Listening to Spotify", BaseTime);
 
-        cache.IsKnownSpotifyListener("Xm'zora Tia").Should().BeTrue();
+        cache.IsKnownSpotifyListener(P("Test Player")).Should().BeTrue();
     }
 
     [Fact]
@@ -245,22 +242,99 @@ public class RecentTitleCacheTests
     {
         var cache = new RecentTitleCache();
 
-        cache.Record("Maki Shimada", "FATE - Alan Walker Ava Max", BaseTime);
+        cache.Record(P("Alpha Tester"), "FATE - Alan Walker Ava Max", BaseTime);
 
-        cache.IsKnownSpotifyListener("Maki Shimada").Should().BeFalse();
+        cache.IsKnownSpotifyListener(P("Alpha Tester")).Should().BeFalse();
     }
 
     [Fact]
     public void GetDiagnosticSnapshot_CoversSampledAndListenerOnlyCharacters()
     {
         var cache = new RecentTitleCache();
-        cache.Record("Aya Brea", "Some Song Title", BaseTime);
-        cache.Record("Kaine Mana", "Listening to Spotify", BaseTime); // placeholder: listener only
+        cache.Record(P("Test Player"), "Some Song Title", BaseTime);
+        cache.Record(P("Beta Tester"), "Listening to Spotify", BaseTime);
 
         var snapshot = cache.GetDiagnosticSnapshot(BaseTime);
 
         snapshot.Should().HaveCount(2);
-        snapshot.Should().Contain(s => s.CharacterName == "Aya Brea" && !s.KnownListener && s.FreshSampleCount == 1);
-        snapshot.Should().Contain(s => s.CharacterName == "Kaine Mana" && s.KnownListener && s.FreshSampleCount == 0);
+        snapshot.Should().Contain(s => s.CharacterName == "Test Player" && !s.KnownListener && s.FreshSampleCount == 1);
+        snapshot.Should().Contain(s => s.CharacterName == "Beta Tester" && s.KnownListener && s.FreshSampleCount == 0);
+    }
+
+    [Fact]
+    public void Record_SameNameOnAnotherWorld_IsIndependent()
+    {
+        var cache = new RecentTitleCache();
+
+        cache.Record(P("Test Player", 1), "DECADANCE", BaseTime);
+        cache.Record(P("Test Player", 2), "Listening to Spotify", BaseTime);
+
+        cache.BuildSearchQuery(P("Test Player", 2), BaseTime, null).Should().BeNull();
+        cache.IsKnownSpotifyListener(P("Test Player", 1)).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Record_NewListener_DropsListenersWithOnlyExpiredSamples()
+    {
+        var cache = new RecentTitleCache();
+        cache.Record(P("Alpha Tester"), "DECADANCE", BaseTime);
+        cache.Record(P("Beta Tester"), "MEJIBRAY", BaseTime.AddSeconds(30));
+
+        cache.Record(P("Gamma Tester"), "The Phoenix", BaseTime.AddSeconds(41));
+
+        cache.GetDiagnosticSnapshot(BaseTime.AddSeconds(41)).Select(s => s.CharacterName)
+            .Should().Equal("Beta Tester", "Gamma Tester");
+    }
+
+    [Fact]
+    public void Record_PlaceholderPastListenerCap_ForgetsTheLongestUnseen()
+    {
+        var cache = new RecentTitleCache();
+        for (var i = 0; i < 200; i++)
+        {
+            cache.Record(P($"Tester {i}"), "Listening to Spotify", BaseTime.AddSeconds(i));
+        }
+        cache.Record(P("Tester 0"), "Listening to Spotify", BaseTime.AddSeconds(300));
+
+        cache.Record(P("Tester 200"), "Listening to Spotify", BaseTime.AddSeconds(301));
+
+        cache.IsKnownSpotifyListener(P("Tester 0")).Should().BeTrue();
+        cache.IsKnownSpotifyListener(P("Tester 1")).Should().BeFalse();
+        cache.IsKnownSpotifyListener(P("Tester 200")).Should().BeTrue();
+    }
+
+    [Fact]
+    public void BuildSearchQuery_FreshSamples_WinOverTheFallbackTitle()
+    {
+        var cache = new RecentTitleCache();
+        cache.Record(P("Test Player"), "DECADANCE", BaseTime);
+        cache.Record(P("Test Player"), "MEJIBRAY", BaseTime.AddSeconds(10));
+
+        var query = cache.BuildSearchQuery(P("Test Player"), BaseTime.AddSeconds(10), "♪ Listening to Spotify ♪")!;
+
+        query.Text.Should().Be("DECADANCE MEJIBRAY");
+        query.Hints.Should().Equal("DECADANCE", "MEJIBRAY");
+    }
+
+    [Fact]
+    public void BuildSearchQuery_NoSamples_UsesTheCleanedFallbackTitle()
+    {
+        var cache = new RecentTitleCache();
+
+        var query = cache.BuildSearchQuery(P("Test Player"), BaseTime, "♪ Heart of Stone ♪")!;
+
+        query.Text.Should().Be("Heart of Stone");
+        query.Hints.Should().Equal("Heart of Stone");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("♪ Listening to Spotify ♪")]
+    [InlineData("02:56 / 04:04")]
+    public void BuildSearchQuery_NoSamplesAndNoUsableFallback_ReturnsNull(string? fallbackTitle)
+    {
+        var cache = new RecentTitleCache();
+
+        cache.BuildSearchQuery(P("Test Player"), BaseTime, fallbackTitle).Should().BeNull();
     }
 }

@@ -26,7 +26,7 @@ public partial class Updater
     {
         var now = DateTime.Now;
         var sessionDuration = now - _sessionStartTime;
-        var rateLimitRemaining = _pollingService.RateLimitGate.Remaining(now);
+        var rateLimitRemaining = _pollingService.RateLimitGate.Remaining(DateTime.UtcNow);
         var rateLimitedText = rateLimitRemaining > TimeSpan.Zero
             ? $"Yes ({rateLimitRemaining.TotalSeconds:0}s remaining)"
             : "No";
@@ -124,8 +124,8 @@ public partial class Updater
             {
                 count429 = _pollingService.RateLimit429Count,
                 lastRetryAfterSeconds = _pollingService.LastRetryAfter?.TotalSeconds,
-                gateActive = gate.IsActive(now),
-                gateRemainingSeconds = gate.Remaining(now).TotalSeconds,
+                gateActive = gate.IsActive(DateTime.UtcNow),
+                gateRemainingSeconds = gate.Remaining(DateTime.UtcNow).TotalSeconds,
                 fallbackEscalationCount = gate.FallbackEscalationCount,
                 protectionEnabled = _config.RateLimitProtection,
                 currentPollIntervalSeconds = _currentPollIntervalSeconds,
@@ -137,7 +137,7 @@ public partial class Updater
                 hitRatePercent = _templateCache.HitRate,
                 cachedTemplateCount = _templateCache.CachedTemplateCount,
             },
-            nearby = BuildNearbySection(_nearbyTitleWatcher.History, _nearbyTitleWatcher.RecentTitleCache, now, _config.Enabled),
+            nearby = BuildNearbySection(_nearbyTitleWatcher.History, _nearbyTitleWatcher.RecentTitleCache, DateTime.UtcNow, _config.Enabled),
             music = new
             {
                 currentlyPlaying = _isMusicPlaying,

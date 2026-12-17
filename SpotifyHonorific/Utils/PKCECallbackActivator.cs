@@ -9,7 +9,6 @@ namespace SpotifyHonorific.Utils;
 public sealed class PKCECallbackActivator : IDisposable
 {
     private readonly HttpListener _httpListener;
-    private readonly CancellationTokenSource _cancelTokenSource;
 
     public Uri RedirectUri { get; }
     private string CallbackPath { get; }
@@ -26,8 +25,6 @@ public sealed class PKCECallbackActivator : IDisposable
 
         _httpListener = new HttpListener();
         _httpListener.Prefixes.Add(serverUri.ToString());
-
-        _cancelTokenSource = new CancellationTokenSource();
     }
 
     public void Start()
@@ -40,14 +37,10 @@ public sealed class PKCECallbackActivator : IDisposable
 
     public async Task<HttpListenerContext> ReceiveContext(CancellationToken cancelToken)
     {
-        using var linkedToken = CancellationTokenSource.CreateLinkedTokenSource(
-          _cancelTokenSource.Token, cancelToken
-        );
-
         while (true)
         {
             var contextTask = _httpListener.GetContextAsync();
-            var cancelTask = Task.Delay(Timeout.Infinite, linkedToken.Token);
+            var cancelTask = Task.Delay(Timeout.Infinite, cancelToken);
 
             var resultTask = await Task.WhenAny(contextTask, cancelTask).ConfigureAwait(false);
             if (resultTask == cancelTask)
@@ -66,12 +59,5 @@ public sealed class PKCECallbackActivator : IDisposable
         }
     }
 
-    public void Dispose()
-    {
-        if (_httpListener.IsListening)
-        {
-            _httpListener.Stop();
-        }
-        _cancelTokenSource.Dispose();
-    }
+    public void Dispose() => _httpListener.Close();
 }

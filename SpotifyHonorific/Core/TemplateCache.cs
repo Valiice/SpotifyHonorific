@@ -43,9 +43,6 @@ public class TemplateCache
             _pluginLog.Error(DescribeErrors(template));
         }
 
-        // Template editing renders every intermediate string once; without a
-        // cap the dictionary grows for the whole session. Clearing is cheap
-        // and the active templates re-cache on their next render.
         if (_cache.Count >= MAX_CACHED_TEMPLATES)
         {
             _cache.Clear();
@@ -63,11 +60,4 @@ public class TemplateCache
 
     private static string DescribeErrors(Template template)
         => $"Template parsing failed: {string.Join(", ", template.Messages)}";
-
-    public void Clear()
-    {
-        _cache.Clear();
-        _cacheHits = 0;
-        _cacheMisses = 0;
-    }
 }

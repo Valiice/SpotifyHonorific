@@ -86,7 +86,7 @@ public class SpotifyAuthenticator : IDisposable
             }
 
             var tokenResponse = await new OAuthClient().RequestToken(
-                new PKCETokenRequest(_config.SpotifyClientId, code, _receiver.RedirectUri, verifier)
+                new PKCETokenRequest(_config.SpotifyClientId, code, _receiver.RedirectUri, verifier), _cancel.Token
             ).ConfigureAwait(false);
 
             _config.WithLock(() =>

@@ -1,5 +1,7 @@
+using Dalamud.Plugin;
 using FluentAssertions;
 using Newtonsoft.Json;
+using NSubstitute;
 using SpotifyHonorific.Activities;
 using SpotifyHonorific.Utils;
 
@@ -86,5 +88,18 @@ public class ActiveConfigIdTests
 
         json.Should().NotContain(config.Id).And.NotContain("\"Id\"");
         json.Should().Contain("\"Name\": \"Shared\"");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("deleted-config-id")]
+    public void Initialize_PointsAMissingActiveIdAtTheFirstConfig(string savedId)
+    {
+        var config = JsonConvert.DeserializeObject<Config>(LegacyJson)!;
+        config.ActiveConfigId = savedId;
+
+        config.Initialize(Substitute.For<IDalamudPluginInterface>());
+
+        config.ActiveConfigId.Should().Be(config.ActivityConfigs[0].Id);
     }
 }

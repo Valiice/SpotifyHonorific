@@ -4,7 +4,6 @@ using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc;
 using Dalamud.Plugin.Ipc.Exceptions;
 using Dalamud.Plugin.Services;
-using Dalamud.Utility;
 using SpotifyAPI.Web;
 using SpotifyHonorific.Activities;
 using SpotifyHonorific.Core;
@@ -29,8 +28,11 @@ public partial class Updater : IDisposable
     private const uint AFK_ONLINE_STATUS_ID = 17;
     private const double AFK_MUSIC_GRACE_SECONDS = 10.0;
     internal const double AFK_IDLE_POLL_SECONDS = 30.0;
+    internal const double LOCAL_MEDIA_POLL_SECONDS = 1.0;
     internal const double TEXT_RENDER_INTERVAL_SECONDS = 0.5;
     internal const double POLL_FAILURE_GRACE_SECONDS = 60.0;
+    // Players report stopped for about a second between songs, seen in traces of the Spotify app.
+    internal const double LOCAL_STOP_GRACE_SECONDS = 3.0;
     private const double HONORIFIC_RETRY_SECONDS = 30.0;
     private const double TRACE_PROBE_SECONDS = 1.0;
 
@@ -47,6 +49,7 @@ public partial class Updater : IDisposable
     private readonly ICallGateSubscriber<int, object> _clearCharacterTitleSubscriber;
 
     private readonly SpotifyPollingService _pollingService;
+    private readonly Lazy<LocalMediaSource> _localMedia = new(LocalMediaSource.ForThisComputer);
     private readonly TitleRenderingService _renderingService;
     private readonly TemplateCache _templateCache;
 
@@ -68,7 +71,7 @@ public partial class Updater : IDisposable
 
     private bool _isActive;
     private bool _isLoggedIn;
-    private bool _disposed;
+    private volatile bool _disposed;
     private bool _isPolling;
     private bool _isMusicPlaying;
     private string? _currentTrackId;
@@ -82,6 +85,7 @@ public partial class Updater : IDisposable
     private bool _isTitleTimeDependent;
     private int _lastSeenConfigRevision;
     private DateTime? _pollFailureStreakStart;
+    private DateTime? _stoppedSince;
     private DateTime _honorificRetryAt;
     private double _traceProbeTimer;
     private string _traceHonorificView = string.Empty;
@@ -136,6 +140,7 @@ public partial class Updater : IDisposable
         _clientState.Logout -= OnLogout;
         _clientState.Login -= OnLogin;
         _framework.Update -= OnFrameworkUpdate;
+        if (_localMedia.IsValueCreated) _localMedia.Value.Dispose();
         if (_titleShown) _framework.RunOnFrameworkThread(ClearHonorificTitle);
         GC.SuppressFinalize(this);
     }
@@ -163,6 +168,7 @@ public partial class Updater : IDisposable
 
         if (active == _isActive) return;
         _isActive = active;
+        _nearbyTitleWatcher.SetTitleActive(active);
 
         if (active)
         {
@@ -205,8 +211,7 @@ public partial class Updater : IDisposable
         else if (!value && Array.IndexOf(LoadingFlags, flag) >= 0) OnLoadFinished(flag);
     }
 
-    // Honorific drops IPC titles of characters missing from the object table, which ours is during every loading screen,
-    // including same-zone loads that never raise TerritoryChanged.
+    // Honorific drops IPC titles of characters missing from the object table, as ours is during every load screen.
     private void OnLoadFinished(ConditionFlag flag)
     {
         if (Diagnostics.Enabled)
@@ -233,13 +238,13 @@ public partial class Updater : IDisposable
         Diagnostics.Event($"config revision {_config.Revision}, title will be rebuilt on the next poll");
         _titleState.Clear();
         _currentTrackId = null;
+        if (_config.UsesLocalMedia) _currentPollIntervalSeconds = Math.Min(_currentPollIntervalSeconds, LOCAL_MEDIA_POLL_SECONDS);
     }
 
     private void OnFrameworkUpdate(IFramework framework)
     {
         var deltaSeconds = framework.UpdateDelta.TotalSeconds;
         UpdateMusicOffTimer(deltaSeconds);
-        _nearbyTitleWatcher.Update(deltaSeconds);
 
         if (!HandleAfkStatus(deltaSeconds))
         {
@@ -258,7 +263,7 @@ public partial class Updater : IDisposable
         if (_traceProbeTimer < TRACE_PROBE_SECONDS) return;
         _traceProbeTimer = 0;
 
-        var shows = _nearbyTitleWatcher.TitleReader.TryGetTitle(0, out var title) ? title : null;
+        var shows = _nearbyTitleWatcher.TitleReader.TryGetTitle(0, DateTime.UtcNow, out var title) ? title : null;
         var expected = _titleShown ? _lastRenderedTitle : null;
         var localPlayer = _objectTable.LocalPlayer != null;
         var view = shows == expected
@@ -283,12 +288,7 @@ public partial class Updater : IDisposable
             return true;
         }
 
-        // Coming back from AFK, Honorific may have dropped our title while the
-        // character was flagged away (native title took over on screen), yet
-        // our dedup cache still says the song's title is showing. On the same
-        // track nothing would ever re-push it, so the title only reappeared
-        // when the song changed. Force the next render to re-send, exactly as a
-        // zone change does.
+        // Honorific may drop our title while the character is flagged AFK.
         if (ShouldResendOnAfkExit(wasAfk, IsPlayerAfk))
         {
             Diagnostics.Event("afk ended, resending title");
@@ -306,13 +306,12 @@ public partial class Updater : IDisposable
         => _objectTable.LocalPlayer?.OnlineStatus.RowId == AFK_ONLINE_STATUS_ID;
 
     private bool ShouldPauseForAfk()
-        => IsPlayerAfk && !_isMusicPlaying && _musicOffSeconds > AFK_MUSIC_GRACE_SECONDS;
+        => ShouldPauseForAfk(_config.UsesLocalMedia, IsPlayerAfk, _isMusicPlaying, _musicOffSeconds);
 
-    // While AFK with no music we drop the title and back off to a slow
-    // heartbeat instead of stopping entirely. Polling is the only thing that
-    // sets _isMusicPlaying, so a full stop latches: music that resumes while
-    // AFK (a repeat-one loop, an unpause) is never seen until the player
-    // interacts. The heartbeat lets a resumed track lift the pause on its own.
+    // Local modes make no Spotify requests, and the Linux helper stops between slow AFK polls.
+    internal static bool ShouldPauseForAfk(bool usesLocalMedia, bool isAfk, bool isMusicPlaying, double musicOffSeconds)
+        => !usesLocalMedia && isAfk && !isMusicPlaying && musicOffSeconds > AFK_MUSIC_GRACE_SECONDS;
+
     private void EngageAfkPause(double deltaSeconds)
     {
         if (!_hasLoggedAfk)
@@ -327,7 +326,7 @@ public partial class Updater : IDisposable
 
     private void HeartbeatPoll(double deltaSeconds)
     {
-        if (_config.SpotifyRefreshToken.IsNullOrWhitespace()) return;
+        if (NeedsSpotifyLogin) return;
 
         _pollingTimer += deltaSeconds;
         if (_pollingTimer < AFK_IDLE_POLL_SECONDS || _isPolling) return;
@@ -336,7 +335,7 @@ public partial class Updater : IDisposable
         StartPoll();
     }
 
-    private void ProcessTitleUpdate(double deltaSeconds)
+    internal void ProcessTitleUpdate(double deltaSeconds)
     {
         if (_titleState.UpdateAction == null) return;
 
@@ -348,7 +347,7 @@ public partial class Updater : IDisposable
             _isTitleTimeDependent, _titleState.LastSentJson != null);
         _renderTimer = newTimer;
         if (!shouldRender) return;
-        if (HonorificMissing && DateTime.Now < _honorificRetryAt) return;
+        if (HonorificMissing && DateTime.UtcNow < _honorificRetryAt) return;
 
         try
         {
@@ -357,7 +356,7 @@ public partial class Updater : IDisposable
         }
         catch (IpcNotReadyError)
         {
-            _honorificRetryAt = DateTime.Now.AddSeconds(HONORIFIC_RETRY_SECONDS);
+            _honorificRetryAt = DateTime.UtcNow.AddSeconds(HONORIFIC_RETRY_SECONDS);
             if (HonorificMissing) return;
             HonorificMissing = true;
             Diagnostics.Event("honorific ipc not ready, title not sent");
@@ -375,7 +374,7 @@ public partial class Updater : IDisposable
     {
         _pollingTimer += deltaSeconds;
 
-        if (_config.SpotifyRefreshToken.IsNullOrWhitespace())
+        if (NeedsSpotifyLogin)
         {
             ClearTitle("not authenticated");
             ShowAuthNotificationIfDue(deltaSeconds);
@@ -398,6 +397,10 @@ public partial class Updater : IDisposable
         StartPoll();
     }
 
+    public string? LocalMediaUnavailableReason => _localMedia.Value.UnavailableReason;
+
+    private bool NeedsSpotifyLogin => !_config.UsesLocalMedia && !_config.HasSpotifyLogin;
+
     private void StartPoll()
     {
         _isPolling = true;
@@ -408,9 +411,11 @@ public partial class Updater : IDisposable
     {
         try
         {
-            var result = await _pollingService.GetCurrentlyPlayingTrackAsync().ConfigureAwait(false);
+            var result = _config.UsesLocalMedia
+                ? await _localMedia.Value.GetCurrentlyPlayingTrackAsync(_config.SongSource == SongSource.LocalAnyPlayer, _config.AnyPlayerMusicOnly).ConfigureAwait(false)
+                : await _pollingService.GetCurrentlyPlayingTrackAsync().ConfigureAwait(false);
             if (_disposed) return;
-            await _framework.RunOnFrameworkThread(() => ProcessPollResult(result)).ConfigureAwait(false);
+            await _framework.RunOnFrameworkThread(() => ProcessPollResult(result, DateTime.UtcNow)).ConfigureAwait(false);
         }
         catch (Exception e)
         {
@@ -419,23 +424,21 @@ public partial class Updater : IDisposable
         finally
         {
             _isPolling = false;
+            if (_disposed && _localMedia.IsValueCreated) _localMedia.Value.Dispose();
         }
     }
 
-    private void ProcessPollResult(SpotifyPollResult? result)
+    internal void ProcessPollResult(SpotifyPollResult? result, DateTime utcNow)
     {
         if (!_isActive || _disposed) return;
 
-        var failureStreakSeconds = TrackPollFailureStreak(result, DateTime.Now);
-        var outcome = ClassifyPoll(result, failureStreakSeconds, POLL_FAILURE_GRACE_SECONDS);
+        var failureStreakSeconds = TrackPollFailureStreak(result, utcNow);
+        var stopGraceSeconds = _config.UsesLocalMedia ? LOCAL_STOP_GRACE_SECONDS : 0;
+        var outcome = ClassifyPoll(result, failureStreakSeconds, POLL_FAILURE_GRACE_SECONDS, TrackStoppedStreak(result, utcNow), stopGraceSeconds);
 
         if (outcome == PollOutcome.HoldTitle)
         {
-            // Leave the title, the track and _isMusicPlaying exactly as they
-            // are, and re-check soon: the point of holding is a fast recovery,
-            // and a gate-skipped poll costs no request anyway.
-            _currentPollIntervalSeconds = ComputeNextPollInterval(
-                _config.RateLimitProtection, _isMusicPlaying, null, null, _musicOffSeconds);
+            _currentPollIntervalSeconds = NextPollInterval(_isMusicPlaying, null, null, _musicOffSeconds);
             return;
         }
 
@@ -443,27 +446,23 @@ public partial class Updater : IDisposable
         _playbackState.CurrentTrack = track;
 
         var silentSeconds = result == null ? failureStreakSeconds : _musicOffSeconds;
-        _currentPollIntervalSeconds = ComputeNextPollInterval(
-            _config.RateLimitProtection, track != null, result?.ProgressMs, track?.DurationMs, silentSeconds);
+        _currentPollIntervalSeconds = NextPollInterval(track != null, result?.ProgressMs, track?.DurationMs, silentSeconds);
 
         if (outcome == PollOutcome.Playing && track != null)
         {
             _updaterContext.TrackStartedAt = _playbackState.TrackStartedAt = DateTimeOffset.UtcNow - TimeSpan.FromMilliseconds(result!.ProgressMs ?? 0);
             _isMusicPlaying = true;
-            _tracksPlayedThisSession.Add(track.Id);
+            _tracksPlayedThisSession.Add(TrackKey(track));
             ProcessCurrentlyPlayingTrack(track);
         }
         else
         {
             _isMusicPlaying = false;
             _currentTrackId = null;
-            HonorificMissing = false;
             ClearTitle(result == null ? "spotify unreachable past the grace period" : "spotify reports nothing playing");
         }
     }
 
-    // Returns how long the current run of failed polls has lasted, and resets
-    // that run on any successful poll.
     private double TrackPollFailureStreak(SpotifyPollResult? result, DateTime now)
     {
         if (result != null)
@@ -476,21 +475,35 @@ public partial class Updater : IDisposable
         return (now - _pollFailureStreakStart.Value).TotalSeconds;
     }
 
-    // A failed poll is not the same as "music stopped". A spurious 401, a
-    // timeout or a rate-limit pause all surface as a null result, and treating
-    // them as silence blanked the title for a whole poll interval and made
-    // other players watching the title see it vanish mid-song. Hold the last
-    // title through short outages; a sustained one still clears, because a
-    // permanently stale title is worse than none.
-    internal static PollOutcome ClassifyPoll(SpotifyPollResult? result, double failureStreakSeconds, double graceSeconds)
+    private double TrackStoppedStreak(SpotifyPollResult? result, DateTime now)
+    {
+        if (result == null) return 0;
+        if (result.Track != null)
+        {
+            _stoppedSince = null;
+            return 0;
+        }
+
+        _stoppedSince ??= now;
+        return (now - _stoppedSince.Value).TotalSeconds;
+    }
+
+    internal static PollOutcome ClassifyPoll(
+        SpotifyPollResult? result, double failureStreakSeconds, double graceSeconds, double stoppedSeconds = 0, double stopGraceSeconds = 0)
     {
         if (result != null)
         {
-            return result.Track != null ? PollOutcome.Playing : PollOutcome.Stopped;
+            if (result.Track != null) return PollOutcome.Playing;
+            return stoppedSeconds < stopGraceSeconds ? PollOutcome.HoldTitle : PollOutcome.Stopped;
         }
 
         return failureStreakSeconds < graceSeconds ? PollOutcome.HoldTitle : PollOutcome.Stopped;
     }
+
+    private double NextPollInterval(bool hasTrack, int? progressMs, int? durationMs, double silentSeconds)
+        => _config.UsesLocalMedia
+            ? LOCAL_MEDIA_POLL_SECONDS
+            : ComputeNextPollInterval(_config.RateLimitProtection, hasTrack, progressMs, durationMs, silentSeconds);
 
     internal static double ComputeNextPollInterval(bool protectionOn, bool hasTrack, int? progressMs, int? durationMs, double silentSeconds)
     {
@@ -508,17 +521,20 @@ public partial class Updater : IDisposable
         return PROTECTED_MID_POLL_SECONDS;
     }
 
+    // Spotify gives local files no id, only a uri built from their tags and length.
+    internal static string TrackKey(FullTrack track) => track.Id ?? track.Uri;
+
     internal static bool ShouldSkipTrackProcessing(string? currentTrackId, string newTrackId, Action? updateTitle)
         => currentTrackId == newTrackId && updateTitle != null;
 
     private void ProcessCurrentlyPlayingTrack(FullTrack track)
     {
-        if (ShouldSkipTrackProcessing(_currentTrackId, track.Id, _titleState.UpdateAction))
+        if (ShouldSkipTrackProcessing(_currentTrackId, TrackKey(track), _titleState.UpdateAction))
         {
             return;
         }
 
-        _currentTrackId = track.Id;
+        _currentTrackId = TrackKey(track);
 
         var activityConfig = _config.WithLock(() =>
             ValidationHelper.FindActiveConfig(_config.ActivityConfigs, _config.ActiveConfigId));
@@ -623,6 +639,11 @@ public partial class Updater : IDisposable
     {
         _titleState.UpdateAction = null;
         if (!_titleShown) return;
+        if (_clearDeferred)
+        {
+            if (_objectTable.LocalPlayer != null) ClearHonorificTitle();
+            return;
+        }
 
         Diagnostics.Event($"title cleared: {reason}");
         _pluginLog.Debug("Call Honorific ClearCharacterTitle IPC");

@@ -11,9 +11,7 @@ using System.Threading.Tasks;
 
 namespace SpotifyHonorific.Core;
 
-// Seams for the two things this service does over the network. The defaults
-// are the real Spotify calls; substituting them is the only way to exercise
-// token refresh and 401 recovery without HTTP.
+// Network seams: the defaults call Spotify, tests substitute them.
 internal delegate Task<PKCETokenResponse> TokenRefresher(string clientId, string refreshToken, CancellationToken cancellationToken);
 
 internal delegate ISpotifyClient SpotifyClientFactory(string accessToken);
@@ -26,10 +24,10 @@ public class SpotifyPollingService : IDisposable
     private const int TOKEN_EXPIRY_MARGIN_SECONDS = 300;
     internal const int REFRESH_FAILURE_BACKOFF_SECONDS = 30;
     private const int MAX_RESPONSE_TIME_SAMPLES = 100;
-    // Forced refreshes needed before we stop assuming it is a one-off and tell
-    // the user something else is using their Spotify app.
+    // Forced refreshes before the user is told another app is using their Spotify app.
     internal const int TOKEN_CONFLICT_THRESHOLD = 3;
     internal const double ERROR_ANNOUNCE_COOLDOWN_MINUTES = 5;
+    private static readonly TimeSpan RefreshDrainOnDispose = TimeSpan.FromSeconds(2);
 
     private static readonly SpotifyClientConfig ClientConfig = SpotifyClientConfig.CreateDefault();
     private static readonly OAuthClient TokenClient = new(ClientConfig);
@@ -47,10 +45,7 @@ public class SpotifyPollingService : IDisposable
     private bool _tokenConflictAnnounced;
     private string? _lastAnnouncedError;
     private DateTime _lastAnnouncedErrorAt;
-    // Serializes the check-then-refresh below. The service is shared between
-    // the poll loop and on-demand queue actions; two concurrent refreshes
-    // would race with the same single-use PKCE refresh token, and the loser's
-    // 400 would wipe the token the winner just saved.
+    // One refresh at a time: Spotify's PKCE refresh token is single-use, so a parallel refresh would revoke the other's token.
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
     private readonly CancellationTokenSource _shutdown = new();
     private readonly object _statsLock = new();
@@ -109,9 +104,11 @@ public class SpotifyPollingService : IDisposable
         : $"isPlaying={currentlyPlaying.IsPlaying} type={currentlyPlaying.CurrentlyPlayingType} " +
           $"item={currentlyPlaying.Item?.GetType().Name ?? "none"} progressMs={currentlyPlaying.ProgressMs}";
 
+    public bool HasLogin => _config.HasSpotifyLogin && !string.IsNullOrWhiteSpace(_config.SpotifyClientId);
+
     public async Task<SpotifyPollResult?> GetCurrentlyPlayingTrackAsync()
     {
-        if (RateLimitGate.IsActive(DateTime.Now))
+        if (RateLimitGate.IsActive(DateTime.UtcNow))
         {
             return null;
         }
@@ -157,8 +154,7 @@ public class SpotifyPollingService : IDisposable
         {
             _apiErrorCount++;
             RecordEvent("timeout");
-            // A timeout says nothing about the token, so the client is kept:
-            // discarding it would force a needless refresh on the next poll.
+            // A timeout says nothing about the token, so the client is kept.
             HandleError(null, "Spotify API request timed out. Retrying next poll.");
             return null;
         }
@@ -198,14 +194,7 @@ public class SpotifyPollingService : IDisposable
         }
     }
 
-    // Spotify sometimes rejects an access token we minted moments earlier:
-    // 401s have been observed on tokens well under a second old, which no
-    // expiry window can prevent. Mint a fresh token and run the request again
-    // before calling it an error.
-    //
-    // Every caller holding a client from this service needs this, not just the
-    // poll loop, so it wraps one request at a time: a retry re-runs only the
-    // rejected call, never the caller's surrounding logic or chat output.
+    // Spotify sometimes rejects access tokens under a second old, so a 401 gets one fresh token and a retry of that one request.
     public async Task<T> RunWithAuthRetryAsync<T>(ISpotifyClient client, Func<ISpotifyClient, Task<T>> operation)
     {
         try
@@ -237,21 +226,14 @@ public class SpotifyPollingService : IDisposable
         return await spotify.Player.GetCurrentlyPlaying(new PlayerCurrentlyPlayingRequest(), pollCts.Token).ConfigureAwait(false);
     }
 
-    // A rejected token we are about to refresh and retry. Counted separately
-    // from the recoveries below because the retry can fail too, and a notice
-    // claiming everything was handled must only fire when that is true.
+    // Counted apart from recoveries because the retry itself can still fail.
     internal void RecordAuthRetry()
     {
         AuthRetryCount++;
         RecordEvent("authRetry");
     }
 
-    // Repeated recoveries mean something outside this plugin keeps invalidating
-    // its tokens. The cause is not knowable from here: Spotify rejects tokens
-    // it minted seconds earlier, and a second app on the same Client ID is only
-    // one way that happens. Report the observation and leave the diagnosis to
-    // the report. Retries that did not recover surface through the normal error
-    // path instead, so they are never described as handled.
+    // Spotify keeps rejecting fresh tokens for a reason this plugin cannot see, so this only reports it.
     internal void RecordAuthRecovered()
     {
         AuthRecoveredCount++;
@@ -342,7 +324,7 @@ public class SpotifyPollingService : IDisposable
                     _config.SpotifyRefreshToken = response.RefreshToken;
                 }
                 _config.LastSpotifyAuthTime = DateTime.Now;
-                _config.SaveWithoutRevisionBump();
+                SaveRefreshedToken();
                 return true;
             });
 
@@ -396,6 +378,19 @@ public class SpotifyPollingService : IDisposable
         }
     }
 
+    private void SaveRefreshedToken()
+    {
+        try
+        {
+            _config.SaveWithoutRevisionBump();
+        }
+        catch (Exception e)
+        {
+            RecordEvent("tokenSaveFailed", e.GetType().Name);
+            _pluginLog.Error(e, "Could not save the refreshed Spotify login; it stays in use until the plugin unloads.");
+        }
+    }
+
     private void RecordResponseTime(long milliseconds)
     {
         lock (_statsLock)
@@ -446,14 +441,13 @@ public class SpotifyPollingService : IDisposable
         LastRetryAfter = e.RetryAfter;
         RecordEvent("rateLimited", $"{e.RetryAfter.TotalSeconds:0}s");
 
-        var pause = RateLimitGate.Activate(e.RetryAfter, DateTime.Now);
+        var pause = RateLimitGate.Activate(e.RetryAfter, DateTime.UtcNow);
         var message = $"Spotify rate limit hit (429). Pausing polling for {pause.TotalSeconds:0}s.";
         LastError = $"Rate limited by Spotify, polling resumes in about {FormatPause(pause)}.";
 
         _pluginLog.Warning(e, message);
 
-        // Announce once per episode so users know why their title stopped;
-        // a long rate limit re-arms the gate repeatedly and must not spam chat.
+        // Once per episode: a long rate limit re-arms the gate repeatedly.
         if (!_rateLimitAnnounced)
         {
             _rateLimitAnnounced = true;
@@ -495,8 +489,6 @@ public class SpotifyPollingService : IDisposable
         LastError = null;
         if (!_rateLimitAnnounced) return;
 
-        // First successful poll after an announced episode: close the loop in
-        // chat and let the fallback escalation start from scratch next time.
         _rateLimitAnnounced = false;
         RateLimitGate.ResetEscalation();
         _chat.Print("SpotifyHonorific: Spotify rate limit cleared, polling resumed.");
@@ -509,10 +501,7 @@ public class SpotifyPollingService : IDisposable
         return $"{(int)pause.TotalHours}h {pause.Minutes}m";
     }
 
-    // A recurring failure interleaved with successful polls must not print on
-    // every occurrence: that is the "every few minutes" chat spam users hit.
-    // Clearing the memo on success would not help, because the failures alternate
-    // with successes; only elapsed time ends an episode.
+    // Failures alternating with successes would otherwise print every time, so only elapsed time ends an episode.
     internal static bool ShouldAnnounceError(string message, string? lastMessage, DateTime lastAnnouncedAt, DateTime now, double cooldownMinutes)
         => message != lastMessage || now >= lastAnnouncedAt.AddMinutes(cooldownMinutes);
 
@@ -529,7 +518,7 @@ public class SpotifyPollingService : IDisposable
             _pluginLog.Warning(message);
         }
 
-        var now = DateTime.Now;
+        var now = DateTime.UtcNow;
         if (_config.EnableDebugLogging &&
             ShouldAnnounceError(message, _lastAnnouncedError, _lastAnnouncedErrorAt, now, ERROR_ANNOUNCE_COOLDOWN_MINUTES))
         {
@@ -545,5 +534,11 @@ public class SpotifyPollingService : IDisposable
         }
     }
 
-    public void Dispose() => _shutdown.Cancel();
+    // Spotify rotates the refresh token on every refresh, so an in-flight one must finish and save before shutdown.
+    public void Dispose()
+    {
+        var drained = _refreshLock.Wait(RefreshDrainOnDispose);
+        _shutdown.Cancel();
+        if (drained) _refreshLock.Release();
+    }
 }

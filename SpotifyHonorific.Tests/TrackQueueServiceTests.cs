@@ -9,19 +9,9 @@ using System.Net;
 
 namespace SpotifyHonorific.Tests;
 
-// QueueTrackFromTitleAsync drives two live Spotify calls and had no coverage
-// at all before the auth-retry rework touched both of them.
 public class QueueTrackFromTitleTests
 {
     private const string TrackUri = "spotify:track:abc123";
-
-    private static ChatNotifier MakeChatNotifier(IChatGui chatGui)
-    {
-        var framework = Substitute.For<IFramework>();
-        framework.RunOnFrameworkThread(Arg.Any<Action>())
-            .Returns(ci => { ci.Arg<Action>()(); return Task.CompletedTask; });
-        return new ChatNotifier(chatGui, framework);
-    }
 
     private static SpotifyPollingService MakeSeamedService(Queue<ISpotifyClient> clients, IChatGui chatGui)
     {
@@ -33,7 +23,7 @@ public class QueueTrackFromTitleTests
         return new SpotifyPollingService(
             config,
             Substitute.For<IPluginLog>(),
-            MakeChatNotifier(chatGui),
+            TestDoubles.ChatNotifier(chatGui),
             (_, _, _) => Task.FromResult(new PKCETokenResponse
             {
                 AccessToken = "access-token",
@@ -44,9 +34,7 @@ public class QueueTrackFromTitleTests
             _ => clients.Dequeue());
     }
 
-    // searchFails/queueFails make that call throw 401 once per client, which is
-    // how a stale token behaves: the request is rejected until a fresh client
-    // replaces this one.
+    // A failing call throws 401 for that client only, like a stale token.
     private static ISpotifyClient MakeClient(bool searchFails = false, bool queueFails = false, IReadOnlyList<FullTrack>? results = null)
     {
         var unauthorized = () => new APIUnauthorizedException(
@@ -75,7 +63,7 @@ public class QueueTrackFromTitleTests
         new() { Name = name, Uri = uri, Artists = [new SimpleArtist { Name = "Artist" }] };
 
     private static TrackQueueService MakeQueueService(Queue<ISpotifyClient> clients, IChatGui chatGui) =>
-        new(MakeSeamedService(clients, chatGui), Substitute.For<IPluginLog>(), MakeChatNotifier(chatGui));
+        new(MakeSeamedService(clients, chatGui), Substitute.For<IPluginLog>(), TestDoubles.ChatNotifier(chatGui));
 
     [Fact]
     public async Task HappyPath_SearchesAndQueuesTheMatch()
@@ -96,8 +84,6 @@ public class QueueTrackFromTitleTests
     [Fact]
     public async Task SearchRejectedWith401_RecoversAndStillQueues()
     {
-        // Before the auth retry this printed "re-click Authenticate with
-        // Spotify" for a transient rejection that re-authenticating cannot fix.
         var stale = MakeClient(searchFails: true);
         var fresh = MakeClient();
         var chatGui = Substitute.For<IChatGui>();
@@ -112,8 +98,6 @@ public class QueueTrackFromTitleTests
     [Fact]
     public async Task SearchRecovered_QueuesOnTheFreshClientWithoutASecondRefresh()
     {
-        // Only two clients are queued: if the queue call restarted from the
-        // rejected client it would need a third, and the dequeue would throw.
         var stale = MakeClient(searchFails: true);
         var fresh = MakeClient();
         var chatGui = Substitute.For<IChatGui>();
@@ -144,8 +128,6 @@ public class QueueTrackFromTitleTests
     [Fact]
     public async Task PersistentlyUnauthorized_StillTellsTheUserToReauthenticate()
     {
-        // A token rejected even after a fresh mint is a real scope problem, and
-        // the original guidance must survive the retry rework.
         var chatGui = Substitute.For<IChatGui>();
         var clients = new Queue<ISpotifyClient>([MakeClient(queueFails: true), MakeClient(queueFails: true)]);
 
@@ -162,15 +144,27 @@ public class QueueTrackFromTitleTests
         var client = MakeClient();
         var chatGui = Substitute.For<IChatGui>();
         var polling = MakeSeamedService(new Queue<ISpotifyClient>([client]), chatGui);
-        polling.RateLimitGate.Activate(TimeSpan.FromMinutes(1), DateTime.Now);
+        polling.RateLimitGate.Activate(TimeSpan.FromMinutes(1), DateTime.UtcNow);
 
-        await new TrackQueueService(polling, Substitute.For<IPluginLog>(), MakeChatNotifier(chatGui))
+        await new TrackQueueService(polling, Substitute.For<IPluginLog>(), TestDoubles.ChatNotifier(chatGui))
             .QueueTrackFromTitleAsync("♪Song♪");
 
         await client.Search.DidNotReceive().Item(Arg.Any<SearchRequest>(), Arg.Any<CancellationToken>());
         chatGui.Received(1).PrintError(
             Arg.Is<string>(s => s.Contains("rate limiting")),
             Arg.Any<string?>(), Arg.Any<ushort?>());
+    }
+
+    [Theory]
+    [InlineData("refresh-token", "client-id", true)]
+    [InlineData("", "client-id", false)]
+    [InlineData("refresh-token", "", false)]
+    public void CanQueue_OnlyWithASavedLogin(string refreshToken, string clientId, bool expected)
+    {
+        var config = new Config { SpotifyRefreshToken = refreshToken, SpotifyClientId = clientId };
+        var polling = new SpotifyPollingService(config, Substitute.For<IPluginLog>(), TestDoubles.ChatNotifier());
+
+        new TrackQueueService(polling, Substitute.For<IPluginLog>(), TestDoubles.ChatNotifier()).CanQueue.Should().Be(expected);
     }
 
     [Fact]
@@ -188,12 +182,18 @@ public class QueueTrackFromTitleTests
             Arg.Any<string?>(), Arg.Any<ushort?>());
     }
 
-    private sealed class FakeResponse : IResponse
+    [Fact]
+    public async Task QueueNearbySong_NothingSeenYet_TellsTheUserWithoutCallingSpotify()
     {
-        public object? Body { get; init; }
-        public IReadOnlyDictionary<string, string> Headers { get; init; } = new Dictionary<string, string>();
-        public HttpStatusCode StatusCode { get; init; }
-        public string? ContentType { get; init; }
+        var client = MakeClient();
+        var chatGui = Substitute.For<IChatGui>();
+
+        MakeQueueService(new Queue<ISpotifyClient>([client]), chatGui).QueueNearbySong(null);
+
+        await client.Search.DidNotReceive().Item(Arg.Any<SearchRequest>(), Arg.Any<CancellationToken>());
+        chatGui.Received(1).Print(
+            Arg.Is<string>(s => s.Contains("Haven't seen their song info yet")),
+            Arg.Any<string?>(), Arg.Any<ushort?>());
     }
 }
 
@@ -204,8 +204,6 @@ public class TrackQueueServiceTests
     [Fact]
     public void PickBestMatch_HintExactlyMatchesLaterResult_PrefersItOverTopHit()
     {
-        // Spotify ranked the romanized release first, but the player's title
-        // showed the Japanese one, the exact hint match must win.
         var tracks = new[] { MakeTrack("Usseewa"), MakeTrack("うっせぇわ") };
 
         var picked = TrackQueueService.PickBestMatch(tracks, ["うっせぇわ", "Ado"]);
