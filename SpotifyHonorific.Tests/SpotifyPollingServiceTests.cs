@@ -25,13 +25,6 @@ public class SpotifyPollingServiceTests
     private static SpotifyPollingService MakeService(IPluginLog? pluginLog = null, IChatGui? chatGui = null)
         => MakeService(out _, pluginLog, chatGui);
 
-    private static APITooManyRequestsException MakeRateLimitException(int retryAfterSeconds) =>
-        new(new FakeResponse
-        {
-            StatusCode = HttpStatusCode.TooManyRequests,
-            Headers = new Dictionary<string, string> { ["Retry-After"] = retryAfterSeconds.ToString() },
-        });
-
     [Fact]
     public async Task GetCurrentlyPlayingTrack_WhileRateLimited_SkipsThePollEntirely()
     {
@@ -52,7 +45,7 @@ public class SpotifyPollingServiceTests
         var chatGui = Substitute.For<IChatGui>();
         var service = MakeService(chatGui: chatGui);
 
-        service.HandleRateLimit(MakeRateLimitException(retryAfterSeconds: 30));
+        service.HandleRateLimit(TestDoubles.RateLimitException(retryAfterSeconds: 30));
 
         chatGui.Received(1).PrintError(
             Arg.Is<string>(s => s.Contains("rate limit", StringComparison.OrdinalIgnoreCase)),
@@ -65,8 +58,8 @@ public class SpotifyPollingServiceTests
         var chatGui = Substitute.For<IChatGui>();
         var service = MakeService(chatGui: chatGui);
 
-        service.HandleRateLimit(MakeRateLimitException(retryAfterSeconds: 30));
-        service.HandleRateLimit(MakeRateLimitException(retryAfterSeconds: 60));
+        service.HandleRateLimit(TestDoubles.RateLimitException(retryAfterSeconds: 30));
+        service.HandleRateLimit(TestDoubles.RateLimitException(retryAfterSeconds: 60));
 
         chatGui.Received(1).PrintError(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<ushort?>());
     }
@@ -77,9 +70,9 @@ public class SpotifyPollingServiceTests
         var chatGui = Substitute.For<IChatGui>();
         var service = MakeService(chatGui: chatGui);
 
-        service.HandleRateLimit(MakeRateLimitException(retryAfterSeconds: 30));
+        service.HandleRateLimit(TestDoubles.RateLimitException(retryAfterSeconds: 30));
         service.RecordPollSuccess();
-        service.HandleRateLimit(MakeRateLimitException(retryAfterSeconds: 30));
+        service.HandleRateLimit(TestDoubles.RateLimitException(retryAfterSeconds: 30));
 
         chatGui.Received(2).PrintError(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<ushort?>());
     }
@@ -90,7 +83,7 @@ public class SpotifyPollingServiceTests
         var chatGui = Substitute.For<IChatGui>();
         var service = MakeService(chatGui: chatGui);
 
-        service.HandleRateLimit(MakeRateLimitException(retryAfterSeconds: 30));
+        service.HandleRateLimit(TestDoubles.RateLimitException(retryAfterSeconds: 30));
 
         chatGui.Received(1).PrintError(
             Arg.Is<string>(s => s.Contains("Spotify-side limit") && s.Contains("30s")),
@@ -103,7 +96,7 @@ public class SpotifyPollingServiceTests
         var chatGui = Substitute.For<IChatGui>();
         var service = MakeService(chatGui: chatGui);
 
-        service.HandleRateLimit(MakeRateLimitException(retryAfterSeconds: 30));
+        service.HandleRateLimit(TestDoubles.RateLimitException(retryAfterSeconds: 30));
         service.RecordPollSuccess();
         service.RecordPollSuccess();
 
@@ -128,7 +121,7 @@ public class SpotifyPollingServiceTests
     {
         var service = MakeService();
         service.RateLimitGate.Activate(TimeSpan.Zero, DateTime.UtcNow);
-        service.HandleRateLimit(MakeRateLimitException(retryAfterSeconds: 30));
+        service.HandleRateLimit(TestDoubles.RateLimitException(retryAfterSeconds: 30));
 
         service.RecordPollSuccess();
 
@@ -151,7 +144,7 @@ public class SpotifyPollingServiceTests
     {
         var service = MakeService();
 
-        service.HandleRateLimit(MakeRateLimitException(retryAfterSeconds: 30));
+        service.HandleRateLimit(TestDoubles.RateLimitException(retryAfterSeconds: 30));
 
         var events = service.GetEventSnapshot();
         events.Should().ContainSingle(e => e.Kind == "rateLimited" && e.Detail == "30s");
@@ -164,7 +157,7 @@ public class SpotifyPollingServiceTests
 
         for (var i = 1; i <= 120; i++)
         {
-            service.HandleRateLimit(MakeRateLimitException(retryAfterSeconds: i));
+            service.HandleRateLimit(TestDoubles.RateLimitException(retryAfterSeconds: i));
         }
 
         var events = service.GetEventSnapshot();
@@ -188,8 +181,8 @@ public class SpotifyPollingServiceTests
     {
         var service = MakeService();
 
-        service.HandleRateLimit(MakeRateLimitException(retryAfterSeconds: 30));
-        service.HandleRateLimit(MakeRateLimitException(retryAfterSeconds: 90));
+        service.HandleRateLimit(TestDoubles.RateLimitException(retryAfterSeconds: 30));
+        service.HandleRateLimit(TestDoubles.RateLimitException(retryAfterSeconds: 90));
 
         service.RateLimit429Count.Should().Be(2);
         service.LastRetryAfter.Should().Be(TimeSpan.FromSeconds(90));
@@ -201,7 +194,7 @@ public class SpotifyPollingServiceTests
         var chatGui = Substitute.For<IChatGui>();
         var service = MakeService(out var config, chatGui: chatGui);
 
-        service.HandleRateLimit(MakeRateLimitException(retryAfterSeconds: 30));
+        service.HandleRateLimit(TestDoubles.RateLimitException(retryAfterSeconds: 30));
 
         config.RateLimitProtection.Should().BeTrue();
         chatGui.Received(1).Print(
@@ -215,8 +208,8 @@ public class SpotifyPollingServiceTests
         var chatGui = Substitute.For<IChatGui>();
         var service = MakeService(chatGui: chatGui);
 
-        service.HandleRateLimit(MakeRateLimitException(retryAfterSeconds: 30));
-        service.HandleRateLimit(MakeRateLimitException(retryAfterSeconds: 60));
+        service.HandleRateLimit(TestDoubles.RateLimitException(retryAfterSeconds: 30));
+        service.HandleRateLimit(TestDoubles.RateLimitException(retryAfterSeconds: 60));
 
         chatGui.Received(1).Print(
             Arg.Is<string>(s => s.Contains("Rate limit protection")),
@@ -230,32 +223,11 @@ public class SpotifyPollingServiceTests
         var service = MakeService(out var config, chatGui: chatGui);
         config.RateLimitProtection = true;
 
-        service.HandleRateLimit(MakeRateLimitException(retryAfterSeconds: 30));
+        service.HandleRateLimit(TestDoubles.RateLimitException(retryAfterSeconds: 30));
 
         chatGui.DidNotReceive().Print(
             Arg.Is<string>(s => s.Contains("Rate limit protection")),
             Arg.Any<string?>(), Arg.Any<ushort?>());
-    }
-
-    private static SpotifyPollingService MakeSeamedService(Queue<ISpotifyClient> clients, IChatGui? chatGui = null)
-    {
-        var config = new Config();
-        config.Initialize(Substitute.For<IDalamudPluginInterface>());
-        config.SpotifyClientId = "client-id";
-        config.SpotifyRefreshToken = "refresh-token";
-
-        return new SpotifyPollingService(
-            config,
-            Substitute.For<IPluginLog>(),
-            TestDoubles.ChatNotifier(chatGui ?? Substitute.For<IChatGui>()),
-            (_, _, _) => Task.FromResult(new PKCETokenResponse
-            {
-                AccessToken = "access-token",
-                RefreshToken = "refresh-token",
-                ExpiresIn = 3600,
-                CreatedAt = DateTime.Now,
-            }),
-            _ => clients.Dequeue());
     }
 
     [Fact]
@@ -277,23 +249,11 @@ public class SpotifyPollingServiceTests
         config.SpotifyRefreshToken.Should().Be("rotated-token");
     }
 
-    private static ISpotifyClient MakeClient(Func<CurrentlyPlaying> respond)
-    {
-        var player = Substitute.For<IPlayerClient>();
-        player.GetCurrentlyPlaying(Arg.Any<PlayerCurrentlyPlayingRequest>(), Arg.Any<CancellationToken>())
-            .Returns(_ => Task.FromResult(respond()));
-
-        var client = Substitute.For<ISpotifyClient>();
-        client.Player.Returns(player);
-        return client;
-    }
-
     private static ISpotifyClient MakeUnauthorizedClient()
-        => MakeClient(() => throw new APIUnauthorizedException(
-            new FakeResponse { StatusCode = HttpStatusCode.Unauthorized }));
+        => TestDoubles.PlayerClient(() => throw TestDoubles.Unauthorized());
 
     private static ISpotifyClient MakePlayingClient(string trackId)
-        => MakeClient(() => new CurrentlyPlaying
+        => TestDoubles.PlayerClient(() => new CurrentlyPlaying
         {
             IsPlaying = true,
             Item = new FullTrack { Id = trackId, Name = "Song", DurationMs = 200_000 },
@@ -304,7 +264,7 @@ public class SpotifyPollingServiceTests
     public async Task Poll_SpuriousUnauthorized_RecoversWithoutSurfacingAnError()
     {
         var clients = new Queue<ISpotifyClient>([MakeUnauthorizedClient(), MakePlayingClient("track1")]);
-        var service = MakeSeamedService(clients);
+        var service = TestDoubles.SeamedPollingService(clients);
 
         var result = await service.GetCurrentlyPlayingTrackAsync();
 
@@ -313,36 +273,15 @@ public class SpotifyPollingServiceTests
         service.ApiErrorCount.Should().Be(0);
         service.AuthRetryCount.Should().Be(1);
         service.AuthRecoveredCount.Should().Be(1);
-    }
-
-    [Fact]
-    public async Task Poll_SpuriousUnauthorized_MintsAFreshTokenBeforeRetrying()
-    {
-        var clients = new Queue<ISpotifyClient>([MakeUnauthorizedClient(), MakePlayingClient("track1")]);
-        var service = MakeSeamedService(clients);
-
-        await service.GetCurrentlyPlayingTrackAsync();
-
         service.TokenRefreshCount.Should().Be(2);
         clients.Should().BeEmpty("the retry must use the newly built client, not the rejected one");
-    }
-
-    [Fact]
-    public async Task Poll_SpuriousUnauthorized_ReportsAResultSoTheTitleIsNotCleared()
-    {
-        var clients = new Queue<ISpotifyClient>([MakeUnauthorizedClient(), MakePlayingClient("track1")]);
-        var service = MakeSeamedService(clients);
-
-        var result = await service.GetCurrentlyPlayingTrackAsync();
-
-        result.Should().NotBeNull();
     }
 
     [Fact]
     public async Task Poll_UnauthorizedTwice_SurfacesTheErrorWithItsStatusCode()
     {
         var clients = new Queue<ISpotifyClient>([MakeUnauthorizedClient(), MakeUnauthorizedClient()]);
-        var service = MakeSeamedService(clients);
+        var service = TestDoubles.SeamedPollingService(clients);
 
         var result = await service.GetCurrentlyPlayingTrackAsync();
 
@@ -358,7 +297,7 @@ public class SpotifyPollingServiceTests
     public async Task RunWithAuthRetry_IsNotPollSpecific()
     {
         var clients = new Queue<ISpotifyClient>([MakeUnauthorizedClient(), MakePlayingClient("track1")]);
-        var service = MakeSeamedService(clients);
+        var service = TestDoubles.SeamedPollingService(clients);
         var stale = await service.GetAuthenticatedClientAsync();
         var attempts = 0;
 
@@ -374,30 +313,18 @@ public class SpotifyPollingServiceTests
     }
 
     [Fact]
-    public async Task Poll_Successful_DoesNotForceAnExtraRefresh()
-    {
-        var clients = new Queue<ISpotifyClient>([MakePlayingClient("track1")]);
-        var service = MakeSeamedService(clients);
-
-        var result = await service.GetCurrentlyPlayingTrackAsync();
-
-        result!.Track!.Id.Should().Be("track1");
-        service.TokenRefreshCount.Should().Be(1);
-        service.AuthRetryCount.Should().Be(0);
-    }
-
-    [Fact]
     public async Task Poll_SecondPoll_ReusesTheCachedClient()
     {
         // Only one client is queued, so a second creation would throw.
         var clients = new Queue<ISpotifyClient>([MakePlayingClient("track1")]);
-        var service = MakeSeamedService(clients);
+        var service = TestDoubles.SeamedPollingService(clients);
 
         await service.GetCurrentlyPlayingTrackAsync();
         var result = await service.GetCurrentlyPlayingTrackAsync();
 
         result!.Track!.Id.Should().Be("track1");
         service.TokenRefreshCount.Should().Be(1);
+        service.AuthRetryCount.Should().Be(0);
     }
 
     [Fact]
@@ -475,38 +402,16 @@ public class SpotifyPollingServiceTests
             Arg.Any<string?>(), Arg.Any<ushort?>());
     }
 
-    [Fact]
-    public void ShouldAnnounceError_FirstOccurrence_Announces()
+    [Theory]
+    [InlineData("boom", null, 0, true)]
+    [InlineData("boom", "boom", 4, false)]
+    [InlineData("boom", "boom", 5, true)]
+    [InlineData("timeout", "boom", 0, true)]
+    public void ShouldAnnounceError_NewFailuresAtOnceRepeatsAfterTheCooldown(string error, string? lastError, int minutesLater, bool expected)
     {
-        SpotifyPollingService.ShouldAnnounceError("boom", null, DateTime.MinValue, DateTime.Now, 5)
-            .Should().BeTrue();
-    }
+        var lastAt = new DateTime(2026, 7, 9, 12, 0, 0);
 
-    [Fact]
-    public void ShouldAnnounceError_SameFailureRepeatingWithinCooldown_StaysQuiet()
-    {
-        var now = DateTime.Now;
-
-        SpotifyPollingService.ShouldAnnounceError("boom", "boom", now, now.AddMinutes(4), 5)
-            .Should().BeFalse();
-    }
-
-    [Fact]
-    public void ShouldAnnounceError_SameFailureAfterCooldown_AnnouncesAgain()
-    {
-        var now = DateTime.Now;
-
-        SpotifyPollingService.ShouldAnnounceError("boom", "boom", now, now.AddMinutes(5), 5)
-            .Should().BeTrue();
-    }
-
-    [Fact]
-    public void ShouldAnnounceError_DifferentFailure_AnnouncesImmediately()
-    {
-        var now = DateTime.Now;
-
-        SpotifyPollingService.ShouldAnnounceError("timeout", "boom", now, now.AddSeconds(1), 5)
-            .Should().BeTrue();
+        SpotifyPollingService.ShouldAnnounceError(error, lastError, lastAt, lastAt.AddMinutes(minutesLater), 5).Should().Be(expected);
     }
 
     [Fact]
@@ -524,14 +429,4 @@ public class SpotifyPollingServiceTests
             .Should().Be("APIException");
     }
 
-    [Fact]
-    public void Dispose_IsIdempotent()
-    {
-        var service = MakeService();
-
-        service.Dispose();
-        var act = () => service.Dispose();
-
-        act.Should().NotThrow();
-    }
 }

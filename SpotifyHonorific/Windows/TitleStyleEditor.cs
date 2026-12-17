@@ -20,12 +20,10 @@ internal sealed class TitleStyleEditor
     private static readonly string[] AnimationStyleNames = ["Wave", "Pulse", "Static"];
 
     private readonly Config _config;
-    private readonly ImGuiHelper _imGuiHelper;
 
-    public TitleStyleEditor(Config config, ImGuiHelper imGuiHelper)
+    public TitleStyleEditor(Config config)
     {
         _config = config;
-        _imGuiHelper = imGuiHelper;
     }
 
     public void Draw(ActivityConfig activityConfig)
@@ -42,7 +40,7 @@ internal sealed class TitleStyleEditor
         var checkboxSize = new Vector2(ImGui.GetTextLineHeightWithSpacing(), ImGui.GetTextLineHeightWithSpacing());
 
         var color = activityConfig.Color;
-        if (_imGuiHelper.DrawColorPicker("Color###Color", ref color, checkboxSize))
+        if (ImGuiHelper.DrawColorPicker("Color###Color", ref color, checkboxSize))
         {
             activityConfig.Color = color;
             _config.Save();
@@ -76,7 +74,7 @@ internal sealed class TitleStyleEditor
 
         ImGui.SameLine();
         var glow = activityConfig.Glow;
-        if (_imGuiHelper.DrawColorPicker(twoColour ? "Color 1###GradColor1" : "Glow###Glow", ref glow, checkboxSize))
+        if (ImGuiHelper.DrawColorPicker(twoColour ? "Color 1###GradColor1" : "Glow###Glow", ref glow, checkboxSize))
         {
             activityConfig.Glow = glow;
             _config.Save();
@@ -103,7 +101,7 @@ internal sealed class TitleStyleEditor
         if (activityConfig.GradientColourSet == ActivityConfig.TwoColourSet)
         {
             var color3 = activityConfig.Color3;
-            if (_imGuiHelper.DrawColorPicker("Color 2###GradColor2", ref color3, checkboxSize))
+            if (ImGuiHelper.DrawColorPicker("Color 2###GradColor2", ref color3, checkboxSize))
             {
                 activityConfig.Color3 = color3;
                 _config.Save();

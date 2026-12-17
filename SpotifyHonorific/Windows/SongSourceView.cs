@@ -31,6 +31,7 @@ internal sealed class SongSourceView
     private const string FlatsealHint = "No terminal? In Flatseal, pick XIVLauncher, go to Session Bus and add org.mpris.MediaPlayer2.* under Talks.";
     private const float CommandBoxRounding = 6f;
     private static readonly Vector2 CommandBoxPadding = new(10, 8);
+    private static readonly string CopyIcon = FontAwesomeIcon.Copy.ToIconString();
 
     private readonly Config _config;
     private readonly Updater _updater;
@@ -107,7 +108,6 @@ internal sealed class SongSourceView
     {
         var scale = ImGuiHelpers.GlobalScale;
         var padding = CommandBoxPadding * scale;
-        var icon = FontAwesomeIcon.Copy.ToIconString();
         var start = ImGui.GetCursorScreenPos();
         var size = new Vector2(ImGui.GetContentRegionAvail().X, ImGui.GetTextLineHeight() + (padding.Y * 2));
         ImGui.GetWindowDrawList().AddRectFilled(start, start + size, ImGui.GetColorU32(Theme.Track), CommandBoxRounding * scale);
@@ -117,9 +117,9 @@ internal sealed class SongSourceView
 
         float iconWidth;
         using (ImRaii.PushFont(UiBuilder.IconFont))
-            iconWidth = ImGuiHelper.ButtonWidth(icon);
+            iconWidth = ImGuiHelper.ButtonWidth(CopyIcon);
         ImGui.SetCursorScreenPos(new Vector2(start.X + size.X - padding.X - iconWidth, start.Y + padding.Y));
-        if (Theme.HeaderButton(icon, _commandCopied ? "Copied" : "Copy command"))
+        if (Theme.HeaderButton(CopyIcon, _commandCopied ? "Copied" : "Copy command"))
         {
             ImGui.SetClipboardText(LinuxMediaReader.FlatpakOverride);
             _commandCopied = true;

@@ -50,7 +50,6 @@ internal sealed class TemplatePreview
     private static readonly FullTrack LocalMockTrack = LocalMediaSource.ToTrack(new MediaTrack(
         "Spotify.exe", MockName, [MockArtist], MockAlbum, TimeSpan.Zero, TimeSpan.FromMilliseconds(MockDurationMs), DateTimeOffset.UnixEpoch));
 
-    private ActivityConfig? _config;
     private FullTrack? _track;
     private string _titleSource = string.Empty;
     private Template? _titleTemplate;
@@ -107,8 +106,7 @@ internal sealed class TemplatePreview
         var isMock = playbackState.CurrentTrack == null;
         var track = playbackState.CurrentTrack ?? (usesLocalMedia ? LocalMockTrack : SpotifyMockTrack);
         var now = ImGui.GetTime();
-        var inputsUnchanged = ReferenceEquals(config, _config)
-            && ReferenceEquals(track, _track)
+        var inputsUnchanged = ReferenceEquals(track, _track)
             && config.TitleTemplate == _titleSource;
         var progressMoves = !isMock && playbackState.TrackStartedAt != null && TemplateHelper.UsesProgress(config.TitleTemplate);
         if (inputsUnchanged && (!progressMoves || now - _renderedAt < RefreshSeconds)) return;
@@ -118,7 +116,6 @@ internal sealed class TemplatePreview
             _titleTemplate = Template.Parse(config.TitleTemplate);
         }
 
-        _config = config;
         _track = track;
         _titleSource = config.TitleTemplate;
         _renderedAt = now;

@@ -56,12 +56,6 @@ public partial class Updater
             • Last Retry-After: {lastRetryAfterText}
             • Rate limit protection: {protectionText}
 
-            Template Cache:
-            • Cache hits: {_templateCache.CacheHits}
-            • Cache misses: {_templateCache.CacheMisses}
-            • Hit rate: {_templateCache.HitRate:F1}%
-            • Cached templates: {_templateCache.CachedTemplateCount}
-
             Music:
             • Unique tracks this session: {_tracksPlayedThisSession.Count}
             • Currently playing: {(_isMusicPlaying ? "Yes" : "No")}
@@ -106,7 +100,7 @@ public partial class Updater
                 authenticated,
                 clientIdConfigured,
                 lastAuthTime,
-                tokenAgeMinutes = (now - lastAuthTime).TotalMinutes,
+                tokenAgeMinutes = lastAuthTime == DateTime.MinValue ? (double?)null : (now - lastAuthTime).TotalMinutes,
             },
             api = new
             {
@@ -129,13 +123,6 @@ public partial class Updater
                 fallbackEscalationCount = gate.FallbackEscalationCount,
                 protectionEnabled = _config.RateLimitProtection,
                 currentPollIntervalSeconds = _currentPollIntervalSeconds,
-            },
-            templateCache = new
-            {
-                hits = _templateCache.CacheHits,
-                misses = _templateCache.CacheMisses,
-                hitRatePercent = _templateCache.HitRate,
-                cachedTemplateCount = _templateCache.CachedTemplateCount,
             },
             nearby = BuildNearbySection(_nearbyTitleWatcher.History, _nearbyTitleWatcher.RecentTitleCache, DateTime.UtcNow, _config.Enabled),
             music = new
@@ -161,14 +148,14 @@ public partial class Updater
     // Character names must never leave the machine, so each becomes a stable per-report placeholder.
     internal static object BuildNearbySection(IReadOnlyList<NearbyPlayerEntry> history, RecentTitleCache cache, DateTime now, bool watcherEnabled)
     {
-        var placeholders = new Dictionary<string, string>();
+        var placeholders = new Dictionary<NearbyPlayerId, string>();
 
-        string Anon(string name)
+        string Anon(NearbyPlayerId player)
         {
-            if (!placeholders.TryGetValue(name, out var alias))
+            if (!placeholders.TryGetValue(player, out var alias))
             {
                 alias = $"player{placeholders.Count + 1}";
-                placeholders[name] = alias;
+                placeholders[player] = alias;
             }
             return alias;
         }
@@ -178,10 +165,10 @@ public partial class Updater
             watcherEnabled,
             historyCount = history.Count,
             history = history
-                .Select(e => new { player = Anon(e.CharacterName), title = e.RawTitle, lastSeen = e.LastSeen })
+                .Select(e => new { player = Anon(e.Id), title = e.RawTitle, lastSeen = e.LastSeen, knownSpotifyListener = e.KnownSpotifyListener })
                 .ToList(),
             titleCache = cache.GetDiagnosticSnapshot(now)
-                .Select(s => new { player = Anon(s.CharacterName), knownSpotifyListener = s.KnownListener, freshSampleCount = s.FreshSampleCount })
+                .Select(s => new { player = Anon(s.Player), freshSampleCount = s.FreshSampleCount })
                 .ToList(),
         };
     }

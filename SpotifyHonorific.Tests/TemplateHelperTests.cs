@@ -6,50 +6,14 @@ namespace SpotifyHonorific.Tests;
 
 public class TemplateHelperIsTimeDependentTests
 {
-    [Fact]
-    public void IsTimeDependent_StaticTemplate_ReturnsFalse()
+    [Theory]
+    [InlineData("♪{{ Activity.Name | string.truncate 28 }}♪", false)]
+    [InlineData("{{ if (Context.SecsElapsed % 30) < 10 }}A{{ else }}B{{ end }}", true)]
+    [InlineData("", false)]
+    [InlineData("{{ Activity.ProgressMs // 1000 }}", true)]
+    [InlineData("{{ Activity.Name }} in context", false)]
+    public void IsTimeDependent_OnlyForContextOrProgress(string template, bool expected)
     {
-        var config = new ActivityConfig
-        {
-            TitleTemplate = "♪{{ Activity.Name | string.truncate 28 }}♪"
-        };
-        TemplateHelper.IsTimeDependent(config).Should().BeFalse();
-    }
-
-    [Fact]
-    public void IsTimeDependent_TemplateReferencesContext_ReturnsTrue()
-    {
-        var config = new ActivityConfig
-        {
-            TitleTemplate = "{{ if (Context.SecsElapsed % 30) < 10 }}A{{ else }}B{{ end }}"
-        };
-        TemplateHelper.IsTimeDependent(config).Should().BeTrue();
-    }
-
-    [Fact]
-    public void IsTimeDependent_EmptyTemplate_ReturnsFalse()
-    {
-        var config = new ActivityConfig { TitleTemplate = string.Empty };
-        TemplateHelper.IsTimeDependent(config).Should().BeFalse();
-    }
-
-    [Fact]
-    public void IsTimeDependent_TemplateReferencesProgressMs_ReturnsTrue()
-    {
-        var config = new ActivityConfig
-        {
-            TitleTemplate = "{{ Activity.ProgressMs // 1000 }}"
-        };
-        TemplateHelper.IsTimeDependent(config).Should().BeTrue();
-    }
-
-    [Fact]
-    public void IsTimeDependent_LowercaseContext_ReturnsFalse()
-    {
-        var config = new ActivityConfig
-        {
-            TitleTemplate = "{{ Activity.Name }} in context"
-        };
-        TemplateHelper.IsTimeDependent(config).Should().BeFalse();
+        TemplateHelper.IsTimeDependent(new ActivityConfig { TitleTemplate = template }).Should().Be(expected);
     }
 }

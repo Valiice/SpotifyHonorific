@@ -228,37 +228,13 @@ public class RecentTitleCacheTests
     }
 
     [Fact]
-    public void Record_Placeholder_MarksCharacterAsKnownSpotifyListener()
-    {
-        var cache = new RecentTitleCache();
-
-        cache.Record(P("Test Player"), "Listening to Spotify", BaseTime);
-
-        cache.IsKnownSpotifyListener(P("Test Player")).Should().BeTrue();
-    }
-
-    [Fact]
-    public void IsKnownSpotifyListener_NeverShowedPlaceholder_ReturnsFalse()
-    {
-        var cache = new RecentTitleCache();
-
-        cache.Record(P("Alpha Tester"), "FATE - Alan Walker Ava Max", BaseTime);
-
-        cache.IsKnownSpotifyListener(P("Alpha Tester")).Should().BeFalse();
-    }
-
-    [Fact]
-    public void GetDiagnosticSnapshot_CoversSampledAndListenerOnlyCharacters()
+    public void GetDiagnosticSnapshot_CoversSampledCharactersOnly()
     {
         var cache = new RecentTitleCache();
         cache.Record(P("Test Player"), "Some Song Title", BaseTime);
         cache.Record(P("Beta Tester"), "Listening to Spotify", BaseTime);
 
-        var snapshot = cache.GetDiagnosticSnapshot(BaseTime);
-
-        snapshot.Should().HaveCount(2);
-        snapshot.Should().Contain(s => s.CharacterName == "Test Player" && !s.KnownListener && s.FreshSampleCount == 1);
-        snapshot.Should().Contain(s => s.CharacterName == "Beta Tester" && s.KnownListener && s.FreshSampleCount == 0);
+        cache.GetDiagnosticSnapshot(BaseTime).Should().Equal((P("Test Player"), 1));
     }
 
     [Fact]
@@ -270,7 +246,7 @@ public class RecentTitleCacheTests
         cache.Record(P("Test Player", 2), "Listening to Spotify", BaseTime);
 
         cache.BuildSearchQuery(P("Test Player", 2), BaseTime, null).Should().BeNull();
-        cache.IsKnownSpotifyListener(P("Test Player", 1)).Should().BeFalse();
+        cache.BuildSearchQuery(P("Test Player", 1), BaseTime, null)!.Text.Should().Be("DECADANCE");
     }
 
     [Fact]
@@ -282,25 +258,8 @@ public class RecentTitleCacheTests
 
         cache.Record(P("Gamma Tester"), "The Phoenix", BaseTime.AddSeconds(41));
 
-        cache.GetDiagnosticSnapshot(BaseTime.AddSeconds(41)).Select(s => s.CharacterName)
+        cache.GetDiagnosticSnapshot(BaseTime.AddSeconds(41)).Select(s => s.Player.Name)
             .Should().Equal("Beta Tester", "Gamma Tester");
-    }
-
-    [Fact]
-    public void Record_PlaceholderPastListenerCap_ForgetsTheLongestUnseen()
-    {
-        var cache = new RecentTitleCache();
-        for (var i = 0; i < 200; i++)
-        {
-            cache.Record(P($"Tester {i}"), "Listening to Spotify", BaseTime.AddSeconds(i));
-        }
-        cache.Record(P("Tester 0"), "Listening to Spotify", BaseTime.AddSeconds(300));
-
-        cache.Record(P("Tester 200"), "Listening to Spotify", BaseTime.AddSeconds(301));
-
-        cache.IsKnownSpotifyListener(P("Tester 0")).Should().BeTrue();
-        cache.IsKnownSpotifyListener(P("Tester 1")).Should().BeFalse();
-        cache.IsKnownSpotifyListener(P("Tester 200")).Should().BeTrue();
     }
 
     [Fact]

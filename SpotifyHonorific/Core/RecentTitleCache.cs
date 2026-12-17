@@ -12,7 +12,6 @@ public sealed class RecentTitleCache
     private const double MaxAgeSeconds = 40.0;
     // Default template phases are about 10 s apart, so samples further apart than this straddle a song change.
     private const double SameCycleWindowSeconds = 15.0;
-    private const int MaxKnownListeners = 200;
     private const string DisplaySeparator = " · ";
 
     private sealed class Sample
@@ -31,18 +30,9 @@ public sealed class RecentTitleCache
     }
 
     private readonly Dictionary<NearbyPlayerId, Listener> _listeners = new();
-    private readonly Dictionary<NearbyPlayerId, DateTime> _knownSpotifyListeners = new();
 
     public void Record(NearbyPlayerId player, string cleanedTitle, DateTime seenAt)
     {
-        if (string.IsNullOrWhiteSpace(cleanedTitle)) return;
-
-        if (SpotifyPlaceholderDetector.IsPlaceholder(cleanedTitle))
-        {
-            RememberSpotifyListener(player, seenAt);
-            return;
-        }
-
         if (SpotifyPlaceholderDetector.IsNoInfoPhase(cleanedTitle)) return;
 
         if (!_listeners.TryGetValue(player, out var listener))
@@ -75,8 +65,6 @@ public sealed class RecentTitleCache
 
         samples.Add(new Sample { Text = cleanedTitle, FirstSeenAt = seenAt, SeenAt = seenAt });
     }
-
-    public bool IsKnownSpotifyListener(NearbyPlayerId player) => _knownSpotifyListeners.ContainsKey(player);
 
     public IReadOnlyList<string> GetFreshSamples(NearbyPlayerId player, DateTime now)
     {
@@ -115,41 +103,12 @@ public sealed class RecentTitleCache
         return parts.Count == 0 ? null : string.Join(DisplaySeparator, parts);
     }
 
-    internal IReadOnlyList<(string CharacterName, bool KnownListener, int FreshSampleCount)> GetDiagnosticSnapshot(DateTime now)
-    {
-        var players = new HashSet<NearbyPlayerId>(_listeners.Keys);
-        players.UnionWith(_knownSpotifyListeners.Keys);
-
-        return players
+    internal IReadOnlyList<(NearbyPlayerId Player, int FreshSampleCount)> GetDiagnosticSnapshot(DateTime now)
+        => _listeners.Keys
             .OrderBy(p => p.Name, StringComparer.Ordinal)
             .ThenBy(p => p.HomeWorldId)
-            .Select(p => (p.Name, IsKnownSpotifyListener(p), GetFreshSamples(p, now).Count))
+            .Select(p => (p, GetFreshSamples(p, now).Count))
             .ToList();
-    }
-
-    private void RememberSpotifyListener(NearbyPlayerId player, DateTime seenAt)
-    {
-        if (!_knownSpotifyListeners.ContainsKey(player) && _knownSpotifyListeners.Count >= MaxKnownListeners)
-        {
-            ForgetLongestUnseenListener();
-        }
-
-        _knownSpotifyListeners[player] = seenAt;
-    }
-
-    private void ForgetLongestUnseenListener()
-    {
-        var first = true;
-        var oldest = default(KeyValuePair<NearbyPlayerId, DateTime>);
-        foreach (var known in _knownSpotifyListeners)
-        {
-            if (!first && known.Value >= oldest.Value) continue;
-            oldest = known;
-            first = false;
-        }
-
-        _knownSpotifyListeners.Remove(oldest.Key);
-    }
 
     private void DropExpiredListeners(DateTime now)
     {

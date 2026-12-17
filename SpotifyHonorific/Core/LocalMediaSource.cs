@@ -19,6 +19,7 @@ public sealed class LocalMediaSource(IMediaReader? reader) : IDisposable
     private string _traceSessions = string.Empty;
     private string _traceSource = string.Empty;
     private string _lastError = string.Empty;
+    private string? _lastAppId;
 
     // Under Wine the plugin reports Windows, so the host is asked through Dalamud.
     private static readonly Lazy<bool> LinuxHost = new(() => Util.IsWine() && Util.GetHostPlatform() == OSPlatform.Linux);
@@ -41,7 +42,7 @@ public sealed class LocalMediaSource(IMediaReader? reader) : IDisposable
 
         try
         {
-            var result = await reader.ReadAsync(s => Candidates(s, anyPlayer), t => IsAcceptable(t, musicOnly)).ConfigureAwait(false);
+            var result = await reader.ReadAsync(s => Candidates(s, anyPlayer, _lastAppId), t => IsAcceptable(t, musicOnly)).ConfigureAwait(false);
             _lastError = string.Empty;
             if (result == null) return null;
 
@@ -53,6 +54,7 @@ public sealed class LocalMediaSource(IMediaReader? reader) : IDisposable
 
             var track = result.Track;
             if (track == null) return new SpotifyPollResult(null, null);
+            _lastAppId = track.AppId;
             if (Diagnostics.Enabled) Diagnostics.Changed(ref _traceSource, $"local media source: {track.AppId}");
             return new SpotifyPollResult(ToTrack(track), ProgressMs(track, DateTimeOffset.Now));
         }
@@ -64,14 +66,17 @@ public sealed class LocalMediaSource(IMediaReader? reader) : IDisposable
         }
     }
 
-    internal static List<int> Candidates(IReadOnlyList<MediaSession> sessions, bool anyPlayer)
+    internal static List<int> Candidates(IReadOnlyList<MediaSession> sessions, bool anyPlayer, string? lastAppId = null)
     {
         var spotify = new List<int>();
         var others = new List<int>();
         for (var i = 0; i < sessions.Count; i++)
         {
             if (!sessions[i].IsPlaying) continue;
-            (IsSpotify(sessions[i].AppId) ? spotify : others).Add(i);
+            var group = IsSpotify(sessions[i].AppId) ? spotify : others;
+            // Two players can show the same song, so the one read last stays first and they never take turns.
+            if (sessions[i].AppId == lastAppId) group.Insert(0, i);
+            else group.Add(i);
         }
 
         if (anyPlayer) spotify.AddRange(others);
@@ -87,8 +92,6 @@ public sealed class LocalMediaSource(IMediaReader? reader) : IDisposable
 
     internal static int ProgressMs(MediaTrack track, DateTimeOffset now)
     {
-        if (track.EndTime <= TimeSpan.Zero) return 0;
-
         // Players only report their position on play, pause and seek, so count forward from the last report.
         var progress = track.Position + (now - track.LastUpdated);
         return (int)Math.Clamp(progress.TotalMilliseconds, 0, DurationMs(track));

@@ -29,6 +29,7 @@ public partial class Updater : IDisposable
     private const double AFK_MUSIC_GRACE_SECONDS = 10.0;
     internal const double AFK_IDLE_POLL_SECONDS = 30.0;
     internal const double LOCAL_MEDIA_POLL_SECONDS = 1.0;
+    internal const double LOCAL_MEDIA_IDLE_POLL_SECONDS = 3.0;
     internal const double TEXT_RENDER_INTERVAL_SECONDS = 0.5;
     internal const double POLL_FAILURE_GRACE_SECONDS = 60.0;
     // Players report stopped for about a second between songs, seen in traces of the Spotify app.
@@ -51,14 +52,12 @@ public partial class Updater : IDisposable
     private readonly SpotifyPollingService _pollingService;
     private readonly Lazy<LocalMediaSource> _localMedia = new(LocalMediaSource.ForThisComputer);
     private readonly TitleRenderingService _renderingService;
-    private readonly TemplateCache _templateCache;
 
     public bool IsPlayerAfk { get; private set; }
     public bool IsPausedForDuty { get; private set; }
 
     public bool HonorificMissing { get; private set; }
 
-    private readonly TitleUpdateState _titleState = new();
     private readonly PlaybackState _playbackState;
     private readonly UpdaterContext _updaterContext = new();
     private readonly Stopwatch _titleClock = new();
@@ -75,7 +74,10 @@ public partial class Updater : IDisposable
     private bool _isPolling;
     private bool _isMusicPlaying;
     private string? _currentTrackId;
-    private string? _lastRenderedTitle;
+    private Action? _updateAction;
+    private bool _titleSent;
+    private bool _trackRendered;
+    private string? _lastSentTitle;
     private bool _titleShown;
     private bool _clearDeferred;
     private bool _hasLoggedAfk;
@@ -110,11 +112,10 @@ public partial class Updater : IDisposable
         _setCharacterTitleSubscriber = pluginInterface.GetIpcSubscriber<int, string, object>("Honorific.SetCharacterTitle");
         _clearCharacterTitleSubscriber = pluginInterface.GetIpcSubscriber<int, object>("Honorific.ClearCharacterTitle");
 
-        _templateCache = new TemplateCache(pluginLog);
         _pollingService = spotifyPollingService;
-        _renderingService = new TitleRenderingService(_templateCache, pluginLog, chatGui);
+        _renderingService = new TitleRenderingService(pluginLog, chatGui);
 
-        var warmUpConfig = ValidationHelper.FindActiveConfig(config.ActivityConfigs, config.ActiveConfigId)?.Clone();
+        var warmUpConfig = config.ActiveConfig()?.Clone();
         if (warmUpConfig != null)
         {
             _ = Task.Run(() => TitleRenderingService.WarmUp(warmUpConfig, pluginLog, chatGui));
@@ -147,16 +148,12 @@ public partial class Updater : IDisposable
 
     public void RequestActivityRefresh() => _framework.RunOnFrameworkThread(RefreshActivity);
 
-    internal static bool ShouldBeActive(bool enabled, bool loggedIn, bool pauseInDuties, bool inDuty)
-        => enabled && loggedIn && !(pauseInDuties && inDuty);
-
     private void RefreshActivity()
     {
         if (_disposed) return;
 
-        var inDuty = IsInDuty();
-        IsPausedForDuty = _config.PauseInDuties && inDuty;
-        var active = ShouldBeActive(_config.Enabled, _isLoggedIn, _config.PauseInDuties, inDuty);
+        IsPausedForDuty = _config.PauseInDuties && IsInDuty();
+        var active = _config.Enabled && _isLoggedIn && !IsPausedForDuty;
 
         if (Diagnostics.Enabled)
         {
@@ -166,9 +163,10 @@ public partial class Updater : IDisposable
                 $"boundByDuty95={_condition[ConditionFlag.BoundByDuty95]} active={active} wasActive={_isActive}");
         }
 
+        // Nearby samples only feed right-click queueing, which needs a Spotify login.
+        _nearbyTitleWatcher.SetTitleActive(active && _pollingService.HasLogin);
         if (active == _isActive) return;
         _isActive = active;
-        _nearbyTitleWatcher.SetTitleActive(active);
 
         if (active)
         {
@@ -184,14 +182,7 @@ public partial class Updater : IDisposable
         ClearTitle("plugin inactive");
     }
 
-    private bool IsInDuty()
-    {
-        foreach (var flag in DutyFlags)
-        {
-            if (_condition[flag]) return true;
-        }
-        return false;
-    }
+    private bool IsInDuty() => _condition.Any(DutyFlags);
 
     private void OnLogin()
     {
@@ -217,8 +208,8 @@ public partial class Updater : IDisposable
         if (Diagnostics.Enabled)
         {
             Diagnostics.Event(
-                $"load finished: flag={flag} titleShown={_titleShown} pending={_titleState.UpdateAction != null} " +
-                $"localPlayer={_objectTable.LocalPlayer != null} lastTitle='{_lastRenderedTitle}'");
+                $"load finished: flag={flag} titleShown={_titleShown} pending={_updateAction != null} " +
+                $"localPlayer={_objectTable.LocalPlayer != null} lastTitle='{_lastSentTitle}'");
         }
         if (_clearDeferred)
         {
@@ -226,18 +217,17 @@ public partial class Updater : IDisposable
             ClearHonorificTitle();
             return;
         }
-        _titleState.ForceResend();
+        _titleSent = false;
         _renderTimer = TEXT_RENDER_INTERVAL_SECONDS; // pre-charge so the re-send lands on the next frame
     }
 
-    private void CheckConfigRevision()
+    internal void CheckConfigRevision()
     {
         if (_config.Revision == _lastSeenConfigRevision) return;
         _lastSeenConfigRevision = _config.Revision;
 
         Diagnostics.Event($"config revision {_config.Revision}, title will be rebuilt on the next poll");
-        _titleState.Clear();
-        _currentTrackId = null;
+        ForgetTitle();
         if (_config.UsesLocalMedia) _currentPollIntervalSeconds = Math.Min(_currentPollIntervalSeconds, LOCAL_MEDIA_POLL_SECONDS);
     }
 
@@ -264,11 +254,11 @@ public partial class Updater : IDisposable
         _traceProbeTimer = 0;
 
         var shows = _nearbyTitleWatcher.TitleReader.TryGetTitle(0, DateTime.UtcNow, out var title) ? title : null;
-        var expected = _titleShown ? _lastRenderedTitle : null;
+        var expected = _titleShown ? _lastSentTitle : null;
         var localPlayer = _objectTable.LocalPlayer != null;
         var view = shows == expected
             ? $"honorific view: matches ({(expected == null ? "no title" : "our title")}) localPlayer={localPlayer}"
-            : $"honorific view: MISMATCH shows='{shows ?? "(none)"}' expected='{expected ?? "(none)"}' localPlayer={localPlayer} lastSent={_titleState.LastSentJson != null}";
+            : $"honorific view: MISMATCH shows='{shows ?? "(none)"}' expected='{expected ?? "(none)"}' localPlayer={localPlayer} lastSent={_titleSent}";
         Diagnostics.Changed(ref _traceHonorificView, view);
     }
 
@@ -292,7 +282,7 @@ public partial class Updater : IDisposable
         if (ShouldResendOnAfkExit(wasAfk, IsPlayerAfk))
         {
             Diagnostics.Event("afk ended, resending title");
-            _titleState.ForceResend();
+            _titleSent = false;
             _renderTimer = TEXT_RENDER_INTERVAL_SECONDS;
         }
 
@@ -337,21 +327,18 @@ public partial class Updater : IDisposable
 
     internal void ProcessTitleUpdate(double deltaSeconds)
     {
-        if (_titleState.UpdateAction == null) return;
+        if (_updateAction == null) return;
 
         // Summed UpdateDelta ran about 10% slow in traces, so the template clock reads a real timer.
         _updaterContext.SecsElapsed = _titleClock.Elapsed.TotalSeconds;
 
-        var (shouldRender, newTimer) = CheckRenderDue(
-            _renderTimer, deltaSeconds, TEXT_RENDER_INTERVAL_SECONDS,
-            _isTitleTimeDependent, _titleState.LastSentJson != null);
-        _renderTimer = newTimer;
-        if (!shouldRender) return;
+        if (!_isTitleTimeDependent && _titleSent && _trackRendered) return;
+        if (!TimerElapsed(ref _renderTimer, deltaSeconds, TEXT_RENDER_INTERVAL_SECONDS)) return;
         if (HonorificMissing && DateTime.UtcNow < _honorificRetryAt) return;
 
         try
         {
-            _titleState.UpdateAction();
+            _updateAction();
             HonorificMissing = false;
         }
         catch (IpcNotReadyError)
@@ -366,7 +353,7 @@ public partial class Updater : IDisposable
         {
             Diagnostics.Error(e, "title update");
             _chatGui.PrintError($"SpotifyHonorific: Failed to update title. Check /xllog for details.");
-            _titleState.Clear();
+            ForgetTitle();
         }
     }
 
@@ -376,6 +363,7 @@ public partial class Updater : IDisposable
 
         if (NeedsSpotifyLogin)
         {
+            _nearbyTitleWatcher.SetTitleActive(false);
             ClearTitle("not authenticated");
             ShowAuthNotificationIfDue(deltaSeconds);
             return;
@@ -399,10 +387,11 @@ public partial class Updater : IDisposable
 
     public string? LocalMediaUnavailableReason => _localMedia.Value.UnavailableReason;
 
-    private bool NeedsSpotifyLogin => !_config.UsesLocalMedia && !_config.HasSpotifyLogin;
+    private bool NeedsSpotifyLogin => !_config.UsesLocalMedia && !_pollingService.HasLogin;
 
     private void StartPoll()
     {
+        _nearbyTitleWatcher.SetTitleActive(_pollingService.HasLogin);
         _isPolling = true;
         _ = Task.Run(PollSpotifyAsync);
     }
@@ -432,9 +421,10 @@ public partial class Updater : IDisposable
     {
         if (!_isActive || _disposed) return;
 
-        var failureStreakSeconds = TrackPollFailureStreak(result, utcNow);
+        var failureStreakSeconds = StreakSeconds(ref _pollFailureStreakStart, result == null, utcNow);
+        var stoppedSeconds = result == null ? 0 : StreakSeconds(ref _stoppedSince, result.Track == null, utcNow);
         var stopGraceSeconds = _config.UsesLocalMedia ? LOCAL_STOP_GRACE_SECONDS : 0;
-        var outcome = ClassifyPoll(result, failureStreakSeconds, POLL_FAILURE_GRACE_SECONDS, TrackStoppedStreak(result, utcNow), stopGraceSeconds);
+        var outcome = ClassifyPoll(result, failureStreakSeconds, POLL_FAILURE_GRACE_SECONDS, stoppedSeconds, stopGraceSeconds);
 
         if (outcome == PollOutcome.HoldTitle)
         {
@@ -458,34 +448,20 @@ public partial class Updater : IDisposable
         else
         {
             _isMusicPlaying = false;
-            _currentTrackId = null;
             ClearTitle(result == null ? "spotify unreachable past the grace period" : "spotify reports nothing playing");
         }
     }
 
-    private double TrackPollFailureStreak(SpotifyPollResult? result, DateTime now)
+    internal static double StreakSeconds(ref DateTime? since, bool inStreak, DateTime now)
     {
-        if (result != null)
+        if (!inStreak)
         {
-            _pollFailureStreakStart = null;
+            since = null;
             return 0;
         }
 
-        _pollFailureStreakStart ??= now;
-        return (now - _pollFailureStreakStart.Value).TotalSeconds;
-    }
-
-    private double TrackStoppedStreak(SpotifyPollResult? result, DateTime now)
-    {
-        if (result == null) return 0;
-        if (result.Track != null)
-        {
-            _stoppedSince = null;
-            return 0;
-        }
-
-        _stoppedSince ??= now;
-        return (now - _stoppedSince.Value).TotalSeconds;
+        since ??= now;
+        return (now - since.Value).TotalSeconds;
     }
 
     internal static PollOutcome ClassifyPoll(
@@ -502,7 +478,7 @@ public partial class Updater : IDisposable
 
     private double NextPollInterval(bool hasTrack, int? progressMs, int? durationMs, double silentSeconds)
         => _config.UsesLocalMedia
-            ? LOCAL_MEDIA_POLL_SECONDS
+            ? silentSeconds >= IDLE_AFTER_SILENT_SECONDS ? LOCAL_MEDIA_IDLE_POLL_SECONDS : LOCAL_MEDIA_POLL_SECONDS
             : ComputeNextPollInterval(_config.RateLimitProtection, hasTrack, progressMs, durationMs, silentSeconds);
 
     internal static double ComputeNextPollInterval(bool protectionOn, bool hasTrack, int? progressMs, int? durationMs, double silentSeconds)
@@ -524,20 +500,14 @@ public partial class Updater : IDisposable
     // Spotify gives local files no id, only a uri built from their tags and length.
     internal static string TrackKey(FullTrack track) => track.Id ?? track.Uri;
 
-    internal static bool ShouldSkipTrackProcessing(string? currentTrackId, string newTrackId, Action? updateTitle)
-        => currentTrackId == newTrackId && updateTitle != null;
-
     private void ProcessCurrentlyPlayingTrack(FullTrack track)
     {
-        if (ShouldSkipTrackProcessing(_currentTrackId, TrackKey(track), _titleState.UpdateAction))
-        {
-            return;
-        }
-
-        _currentTrackId = TrackKey(track);
+        var trackKey = TrackKey(track);
+        if (_updateAction != null && trackKey == _currentTrackId) return;
+        _currentTrackId = trackKey;
 
         var activityConfig = _config.WithLock(() =>
-            ValidationHelper.FindActiveConfig(_config.ActivityConfigs, _config.ActiveConfigId));
+            _config.ActiveConfig());
 
         if (Diagnostics.Enabled)
         {
@@ -554,7 +524,8 @@ public partial class Updater : IDisposable
         _titleClock.Restart();
         _isTitleTimeDependent = TemplateHelper.IsTimeDependent(activityConfig);
         _renderTimer = TEXT_RENDER_INTERVAL_SECONDS; // pre-charge: first render lands on the next frame
-        _titleState.UpdateAction = () => RenderAndSetTitle(activityConfig, track);
+        _trackRendered = false;
+        _updateAction = () => RenderAndSetTitle(activityConfig, track);
     }
 
     private void RenderAndSetTitle(ActivityConfig activityConfig, FullTrack track)
@@ -569,20 +540,19 @@ public partial class Updater : IDisposable
 
         var title = _renderingService.RenderTitle(activityConfig, track, _updaterContext);
         if (title == null) return;
+        _trackRendered = true;
 
-        if (title == _lastRenderedTitle && _titleState.LastSentJson != null) return;
-        _lastRenderedTitle = title;
+        if (title == _lastSentTitle && _titleSent) return;
 
         var serializedData = _renderingService.SerializeTitleData(title, activityConfig, _config.IsHonorificSupporter);
-        if (!_titleState.ShouldSend(serializedData)) return;
-
         if (_config.EnableDebugLogging)
         {
             _pluginLog.Debug($"Call Honorific SetCharacterTitle IPC with:\n{serializedData}");
         }
 
         _setCharacterTitleSubscriber.InvokeAction(0, serializedData);
-        _titleState.LastSentJson = serializedData;
+        _titleSent = true;
+        _lastSentTitle = title;
         _titleShown = true;
         _clearDeferred = false;
         if (Diagnostics.Enabled)
@@ -591,40 +561,18 @@ public partial class Updater : IDisposable
         }
     }
 
-    internal static (bool ShouldRender, double NewTimer) CheckRenderDue(
-        double renderTimer, double deltaSeconds, double renderInterval,
-        bool isTimeDependent, bool alreadySent)
+    internal static bool TimerElapsed(ref double timer, double deltaSeconds, double interval)
     {
-        if (!isTimeDependent && alreadySent)
-            return (false, renderTimer);
+        timer += deltaSeconds;
+        if (timer < interval) return false;
 
-        var newTimer = renderTimer + deltaSeconds;
-        if (newTimer < renderInterval)
-            return (false, newTimer);
-
-        return (true, 0);
-    }
-
-    internal static (bool ShouldNotify, double NewTimer) CheckAuthNotificationDue(
-        double currentTimer, double deltaSeconds, double cooldownSeconds, bool notificationsEnabled)
-    {
-        if (!notificationsEnabled)
-            return (false, currentTimer);
-
-        var newTimer = currentTimer + deltaSeconds;
-        if (newTimer < cooldownSeconds)
-            return (false, newTimer);
-
-        return (true, 0);
+        timer = 0;
+        return true;
     }
 
     private void ShowAuthNotificationIfDue(double deltaSeconds)
     {
-        var (shouldNotify, newTimer) = CheckAuthNotificationDue(
-            _authNotificationTimer, deltaSeconds, AUTH_NOTIFICATION_COOLDOWN_SECONDS, _config.EnableNotifications);
-
-        _authNotificationTimer = newTimer;
-        if (!shouldNotify) return;
+        if (!_config.EnableNotifications || !TimerElapsed(ref _authNotificationTimer, deltaSeconds, AUTH_NOTIFICATION_COOLDOWN_SECONDS)) return;
 
         _notificationManager.AddNotification(new Notification
         {
@@ -635,9 +583,15 @@ public partial class Updater : IDisposable
         });
     }
 
+    private void ForgetTitle()
+    {
+        _updateAction = null;
+        _titleSent = false;
+    }
+
     private void ClearTitle(string reason)
     {
-        _titleState.UpdateAction = null;
+        _updateAction = null;
         if (!_titleShown) return;
         if (_clearDeferred)
         {
@@ -648,8 +602,7 @@ public partial class Updater : IDisposable
         Diagnostics.Event($"title cleared: {reason}");
         _pluginLog.Debug("Call Honorific ClearCharacterTitle IPC");
         _framework.RunOnFrameworkThread(ClearHonorificTitle);
-        _titleState.Clear();
-        _currentTrackId = null;
+        ForgetTitle();
     }
 
     private void ClearHonorificTitle()

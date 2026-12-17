@@ -1,6 +1,5 @@
 using Dalamud.Plugin.Services;
 using SpotifyAPI.Web;
-using SpotifyHonorific.Utils;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -38,18 +37,11 @@ public class TrackQueueService
             return;
         }
 
-        _ = QueueTrackFromTitleAsync(query.Text, query.Hints);
+        _ = QueueTrackFromTitleAsync(query);
     }
 
-    public async Task QueueTrackFromTitleAsync(string rawTitle, IReadOnlyList<string>? titleHints = null)
+    public async Task QueueTrackFromTitleAsync(SongQuery query)
     {
-        var query = TitleTextCleaner.Clean(rawTitle);
-        if (string.IsNullOrWhiteSpace(query))
-        {
-            _chat.Print("SpotifyHonorific: No track found in their title.");
-            return;
-        }
-
         if (_pollingService.RateLimitGate.IsActive(DateTime.UtcNow))
         {
             _chat.PrintError("SpotifyHonorific: Spotify is rate limiting requests right now. Try again in a little while.");
@@ -67,16 +59,16 @@ public class TrackQueueService
             }
 
             var searchResponse = await _pollingService.RunWithAuthRetryAsync(spotify, s => s.Search
-                .Item(new SearchRequest(SearchRequest.Types.Track, query) { Limit = SEARCH_RESULT_LIMIT }, cts.Token))
+                .Item(new SearchRequest(SearchRequest.Types.Track, query.Text) { Limit = SEARCH_RESULT_LIMIT }, cts.Token))
                 .ConfigureAwait(false);
             var tracks = searchResponse.Tracks?.Items;
             if (tracks == null || tracks.Count == 0)
             {
-                _chat.Print($"SpotifyHonorific: No track found for \"{query}\".");
+                _chat.Print($"SpotifyHonorific: No track found for \"{query.Text}\".");
                 return;
             }
 
-            var track = PickBestMatch(tracks, titleHints ?? [query]);
+            var track = PickBestMatch(tracks, query.Hints);
 
             // A search that recovered from a 401 left a fresh client behind; reuse it instead of refreshing again.
             var queueClient = await _pollingService.GetAuthenticatedClientAsync(cts.Token).ConfigureAwait(false) ?? spotify;

@@ -1,6 +1,6 @@
-using SpotifyHonorific.Utils;
 using System;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,15 +15,21 @@ public sealed class AuthCodeReceiver : IDisposable
     private const string FailurePage =
         "<html><body><h2>Spotify login failed</h2><p>No authorization code received. Close this tab and try again in the game.</p></body></html>";
 
-    private readonly PKCECallbackActivator _listener;
+    private readonly HttpListener _listener = new();
+    private readonly string _callbackPath;
     private readonly TaskCompletionSource<string> _pastedCode = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public AuthCodeReceiver(Uri serverUri, string callbackPath)
     {
-        _listener = new PKCECallbackActivator(serverUri, callbackPath);
+        _callbackPath = "/" + callbackPath;
+        RedirectUri = new Uri(serverUri, _callbackPath);
+        _listener.Prefixes.Add(serverUri.ToString());
     }
 
-    public Uri RedirectUri => _listener.RedirectUri;
+    public Uri RedirectUri { get; }
+
+    // Spotify echoes this back, so a callback or pasted URL from another login attempt or another page is ignored.
+    public string State { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
 
     public Exception? ListenerError { get; private set; }
 
@@ -44,7 +50,7 @@ public sealed class AuthCodeReceiver : IDisposable
 
     public bool SubmitPastedUrl(string pasted)
     {
-        var code = ParseCode(pasted);
+        var code = ParseCode(pasted, State);
         return code != null && _pastedCode.TrySetResult(code);
     }
 
@@ -68,15 +74,16 @@ public sealed class AuthCodeReceiver : IDisposable
         return await winner.ConfigureAwait(false);
     }
 
-    public static string? ParseCode(string pasted)
+    public static string? ParseCode(string pasted, string state)
     {
         if (!Uri.TryCreate(pasted.Trim(), UriKind.Absolute, out var uri))
         {
             return null;
         }
 
-        var code = HttpUtility.ParseQueryString(uri.Query)["code"];
-        return string.IsNullOrEmpty(code) ? null : code;
+        var query = HttpUtility.ParseQueryString(uri.Query);
+        var code = query["code"];
+        return query["state"] == state && !string.IsNullOrEmpty(code) ? code : null;
     }
 
     private async Task<string?> WaitForPastedCode(CancellationToken cancellationToken)
@@ -88,7 +95,14 @@ public sealed class AuthCodeReceiver : IDisposable
 
     private async Task<string?> ReceiveCallbackCode(CancellationToken cancellationToken)
     {
-        var context = await _listener.ReceiveContext(cancellationToken).ConfigureAwait(false);
+        var context = await _listener.GetContextAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+        while (context.Request.Url?.AbsolutePath != _callbackPath || context.Request.QueryString["state"] != State)
+        {
+            context.Response.StatusCode = 404;
+            context.Response.Close();
+            context = await _listener.GetContextAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         var code = context.Request.QueryString["code"];
         var received = !string.IsNullOrEmpty(code);
         RespondToBrowser(context, received ? 200 : 400, received ? SuccessPage : FailurePage);
@@ -115,6 +129,6 @@ public sealed class AuthCodeReceiver : IDisposable
 
     public void Dispose()
     {
-        _listener.Dispose();
+        _listener.Close();
     }
 }

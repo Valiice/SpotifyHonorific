@@ -41,7 +41,7 @@ public class ConfigWindow : Window
     private string? _rateLimitLabel;
     private DateTime _nerdStatsBuiltAt = DateTime.MinValue;
 
-    public ConfigWindow(Config config, ImGuiHelper imGuiHelper, Updater updater, SpotifyAuthenticator spotifyAuthenticator, SpotifyPollingService spotifyPollingService, PlaybackState playbackState, NearbyListeningView nearbyListeningView, IChatGui chatGui) : base("Spotify Activity Honorific Config##configWindow", Theme.PanelFlags)
+    public ConfigWindow(Config config, Updater updater, SpotifyAuthenticator spotifyAuthenticator, SpotifyPollingService spotifyPollingService, PlaybackState playbackState, NearbyListeningView nearbyListeningView, IChatGui chatGui) : base("Spotify Activity Honorific Config##configWindow", Theme.PanelFlags)
     {
         SizeConstraints = new WindowSizeConstraints
         {
@@ -57,7 +57,7 @@ public class ConfigWindow : Window
         _pendingSave = new PendingSave(config);
         _songSource = new SongSourceView(config, updater);
         _spotifyLogin = new SpotifyLoginView(config, spotifyAuthenticator, spotifyPollingService, _pendingSave);
-        _activityConfigEditor = new ActivityConfigEditor(config, imGuiHelper, playbackState, chatGui, _pendingSave);
+        _activityConfigEditor = new ActivityConfigEditor(config, playbackState, chatGui, _pendingSave);
     }
 
     internal bool PreviewLinuxBeta
@@ -121,8 +121,10 @@ public class ConfigWindow : Window
     public override void OnClose()
     {
         base.OnClose();
-        _pendingSave.Flush();
+        SavePendingEdits();
     }
+
+    public void SavePendingEdits() => _pendingSave.Flush();
 
     private void DrawMainTabs(bool showAccount)
     {

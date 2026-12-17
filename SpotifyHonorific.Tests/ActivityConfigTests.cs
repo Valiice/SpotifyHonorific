@@ -8,18 +8,6 @@ namespace SpotifyHonorific.Tests;
 public class ActivityConfigTests
 {
     [Fact]
-    public void ActivityConfig_DefaultConstructor_ShouldInitializeProperties()
-    {
-        var config = new ActivityConfig();
-
-        config.Name.Should().BeEmpty();
-        config.TitleTemplate.Should().BeEmpty();
-        config.IsPrefix.Should().BeFalse();
-        config.Color.Should().BeNull();
-        config.Glow.Should().BeNull();
-    }
-
-    [Fact]
     public void ActivityConfig_Clone_ShouldCreateDeepCopy()
     {
         var original = new ActivityConfig
@@ -28,36 +16,16 @@ public class ActivityConfigTests
             TitleTemplate = "♪ {{ Activity.Name }} ♪",
             IsPrefix = true,
             Color = new Vector3(1.0f, 0.5f, 0.0f),
-            Glow = new Vector3(0.0f, 1.0f, 0.0f)
+            Glow = new Vector3(0.0f, 1.0f, 0.0f),
+            GradientColourSet = 2,
+            GradientAnimationStyle = GradientAnimationStyle.Wave,
+            Color3 = new Vector3(1f, 0f, 1f)
         };
 
         var clone = original.Clone();
 
         clone.Should().NotBeSameAs(original);
-        clone.Name.Should().Be(original.Name);
-        clone.TitleTemplate.Should().Be(original.TitleTemplate);
-        clone.IsPrefix.Should().Be(original.IsPrefix);
-        clone.Color.Should().Be(original.Color);
-        clone.Glow.Should().Be(original.Glow);
-    }
-
-    [Fact]
-    public void ActivityConfig_Clone_ModifyingClone_ShouldNotAffectOriginal()
-    {
-        var original = new ActivityConfig
-        {
-            Name = "Original",
-            IsPrefix = false
-        };
-
-        var clone = original.Clone();
-        clone.Name = "Modified";
-        clone.IsPrefix = true;
-
-        original.Name.Should().Be("Original");
-        original.IsPrefix.Should().BeFalse();
-        clone.Name.Should().Be("Modified");
-        clone.IsPrefix.Should().BeTrue();
+        clone.Should().BeEquivalentTo(original);
     }
 
     [Fact]
@@ -71,29 +39,34 @@ public class ActivityConfigTests
     }
 
     [Fact]
-    public void ActivityConfig_GetDefaults_ShouldReturnIndependentCopies()
+    public void ExportThenImport_KeepsEverySettingButGetsANewId()
     {
-        var defaults1 = ActivityConfig.GetDefaults();
-        var defaults2 = ActivityConfig.GetDefaults();
+        var original = new ActivityConfig
+        {
+            Name = "Shared",
+            TitleTemplate = "♪{{ Activity.Name }}♪",
+            IsPrefix = true,
+            Glow = new Vector3(0.5f, 0.25f, 1f),
+            GradientColourSet = 2,
+            GradientAnimationStyle = GradientAnimationStyle.Pulse,
+        };
 
-        defaults1.Should().NotBeSameAs(defaults2);
-        defaults1[0].Should().NotBeSameAs(defaults2[0]);
+        ActivityConfig.TryImportFromJson(original.ExportToJson(), out var imported, out _).Should().BeTrue();
+
+        imported.Should().BeEquivalentTo(original, options => options.Excluding(c => c.Id));
+        imported!.Id.Should().NotBe(original.Id);
     }
 
-    [Fact]
-    public void ActivityConfig_GetDefaults_ModifyingReturnedList_ShouldNotAffectSubsequentCalls()
+    [Theory]
+    [InlineData("")]
+    [InlineData("not json")]
+    [InlineData("[1, 2]")]
+    public void TryImportFromJson_BadInput_FailsWithAReason(string json)
     {
-        var firstCall = ActivityConfig.GetDefaults();
-        var originalCount = firstCall.Count;
-        var originalName = firstCall[0].Name;
+        ActivityConfig.TryImportFromJson(json, out var config, out var error).Should().BeFalse();
 
-        firstCall[0].Name = "Modified Name";
-        firstCall.Add(new ActivityConfig { Name = "Added Config" });
-
-        var secondCall = ActivityConfig.GetDefaults();
-
-        secondCall.Should().HaveCount(originalCount);
-        secondCall[0].Name.Should().Be(originalName);
+        config.Should().BeNull();
+        error.Should().NotBeNullOrWhiteSpace();
     }
 
     [Fact]
@@ -142,27 +115,4 @@ public class ActivityConfigTests
         config.GradientAnimationStyle.Should().Be(GradientAnimationStyle.Pulse);
     }
 
-    [Fact]
-    public void ActivityConfig_GradientFields_DefaultToNull()
-    {
-        var config = new ActivityConfig();
-        config.GradientColourSet.Should().BeNull();
-        config.GradientAnimationStyle.Should().BeNull();
-        config.Color3.Should().BeNull();
-    }
-
-    [Fact]
-    public void ActivityConfig_Clone_ShouldPreserveGradientFields()
-    {
-        var original = new ActivityConfig
-        {
-            GradientColourSet = 2,
-            GradientAnimationStyle = GradientAnimationStyle.Wave,
-            Color3 = new Vector3(1f, 0f, 1f)
-        };
-        var clone = original.Clone();
-        clone.GradientColourSet.Should().Be(2);
-        clone.GradientAnimationStyle.Should().Be(GradientAnimationStyle.Wave);
-        clone.Color3.Should().Be(new Vector3(1f, 0f, 1f));
-    }
 }

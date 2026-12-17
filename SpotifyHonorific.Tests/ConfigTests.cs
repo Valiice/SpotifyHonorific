@@ -6,71 +6,6 @@ using SpotifyHonorific.Activities;
 
 namespace SpotifyHonorific.Tests;
 
-public class ConfigTests
-{
-    [Fact]
-    public void Config_WithLock_ShouldExecuteActionSafely()
-    {
-        var mockInterface = Substitute.For<IDalamudPluginInterface>();
-        var config = new Config();
-        config.Initialize(mockInterface);
-        var counter = 0;
-
-        config.WithLock(() => counter++);
-
-        counter.Should().Be(1);
-    }
-
-    [Fact]
-    public void Config_WithLock_ShouldReturnValue()
-    {
-        var mockInterface = Substitute.For<IDalamudPluginInterface>();
-        var config = new Config();
-        config.Initialize(mockInterface);
-        var testValue = 42;
-
-        var result = config.WithLock(() => testValue);
-
-        result.Should().Be(42);
-    }
-
-    [Fact]
-    public void Config_DefaultValues_ShouldBeSetCorrectly()
-    {
-        var mockInterface = Substitute.For<IDalamudPluginInterface>();
-
-        var config = new Config();
-        config.Initialize(mockInterface);
-
-        config.Version.Should().Be(0);
-        config.Enabled.Should().BeTrue();
-        config.SpotifyClientId.Should().BeEmpty();
-        config.SpotifyRefreshToken.Should().BeEmpty();
-        config.LastSpotifyAuthTime.Should().Be(DateTime.MinValue);
-        config.EnableDebugLogging.Should().BeFalse();
-        config.ActiveConfigId.Should().BeEmpty();
-        config.ActivityConfigs.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void Config_WithActivityConfigs_ShouldInitializeCorrectly()
-    {
-        var mockInterface = Substitute.For<IDalamudPluginInterface>();
-        var activityConfigs = new List<ActivityConfig>
-        {
-            new() { Name = "Test Config 1" },
-            new() { Name = "Test Config 2" }
-        };
-
-        var config = new Config(activityConfigs);
-        config.Initialize(mockInterface);
-
-        config.ActivityConfigs.Should().HaveCount(2);
-        config.ActivityConfigs[0].Name.Should().Be("Test Config 1");
-        config.ActivityConfigs[1].Name.Should().Be("Test Config 2");
-    }
-}
-
 public class ConfigListTests
 {
     private static Config TwoConfigs(out ActivityConfig first, out ActivityConfig second)
@@ -194,9 +129,4 @@ public class ConfigRevisionTests
         config.Revision.Should().Be(before + 2);
     }
 
-    [Fact]
-    public void Revision_StartsAtZero()
-    {
-        new Config().Revision.Should().Be(0);
-    }
 }

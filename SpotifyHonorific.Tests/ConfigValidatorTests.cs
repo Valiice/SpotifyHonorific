@@ -1,6 +1,4 @@
-using Dalamud.Plugin;
 using FluentAssertions;
-using NSubstitute;
 using SpotifyHonorific.Activities;
 using SpotifyHonorific.Configuration;
 
@@ -8,26 +6,17 @@ namespace SpotifyHonorific.Tests;
 
 public class ConfigValidatorTests
 {
-    private static Config AuthenticatedConfig(params ActivityConfig[] activityConfigs)
-    {
-        var config = new Config([.. activityConfigs]);
-        config.Initialize(Substitute.For<IDalamudPluginInterface>());
-        config.SpotifyClientId = "client-id";
-        config.SpotifyRefreshToken = "refresh-token";
-        return config;
-    }
-
     [Fact]
     public void Defaults_AreValid()
     {
-        ConfigValidator.Validate(AuthenticatedConfig([.. ActivityConfig.GetDefaults()]), out var errors).Should().BeTrue();
+        ConfigValidator.Validate(TestDoubles.LoggedInConfig([.. ActivityConfig.GetDefaults()]), out var errors).Should().BeTrue();
         errors.Should().BeEmpty();
     }
 
     [Fact]
     public void MissingLogin_IsReported()
     {
-        var config = AuthenticatedConfig();
+        var config = TestDoubles.LoggedInConfig();
         config.SpotifyRefreshToken = string.Empty;
 
         ConfigValidator.Validate(config, out var errors);
@@ -40,7 +29,7 @@ public class ConfigValidatorTests
     [InlineData(SongSource.LocalAnyPlayer)]
     public void Defaults_AreValidInLocalModes(SongSource source)
     {
-        var config = AuthenticatedConfig([.. ActivityConfig.GetDefaults()]);
+        var config = TestDoubles.LoggedInConfig([.. ActivityConfig.GetDefaults()]);
         config.SongSource = source;
         config.ActiveConfigId = config.ActivityConfigs[0].Id;
 
@@ -52,7 +41,7 @@ public class ConfigValidatorTests
     [InlineData(SongSource.LocalAnyPlayer)]
     public void LocalModes_NeedNoSpotifyLogin(SongSource source)
     {
-        var config = AuthenticatedConfig([.. ActivityConfig.GetDefaults()]);
+        var config = TestDoubles.LoggedInConfig([.. ActivityConfig.GetDefaults()]);
         config.SpotifyClientId = string.Empty;
         config.SpotifyRefreshToken = string.Empty;
         config.SongSource = source;
@@ -64,7 +53,7 @@ public class ConfigValidatorTests
     public void SpotifyOnlyFieldInActiveTemplate_IsReportedOnlyInLocalModes()
     {
         var release = new ActivityConfig { Name = "Release", TitleTemplate = "{{ Activity.Name }} {{ Activity.Album.ReleaseDate }}" };
-        var config = AuthenticatedConfig(release);
+        var config = TestDoubles.LoggedInConfig(release);
         config.ActiveConfigId = release.Id;
 
         ConfigValidator.Validate(config, out var accountErrors);
@@ -78,8 +67,9 @@ public class ConfigValidatorTests
     [Fact]
     public void SpotifyOnlyField_IsReportedForTheFallbackActiveConfig()
     {
-        var config = AuthenticatedConfig(new ActivityConfig { Name = "Release", TitleTemplate = "{{ Activity.Album.ReleaseDate }}" });
+        var config = TestDoubles.LoggedInConfig(new ActivityConfig { Name = "Release", TitleTemplate = "{{ Activity.Album.ReleaseDate }}" });
         config.SongSource = SongSource.LocalSpotify;
+        config.ActiveConfigId = string.Empty;
 
         ConfigValidator.Validate(config, out var errors);
 
@@ -87,22 +77,28 @@ public class ConfigValidatorTests
     }
 
     [Fact]
-    public void DeletingTheLastConfigThenAddingOne_LeavesNoStaleActiveConfig()
+    public void DeletingTheLastConfigThenAddingOne_MakesTheNewOneActive()
     {
         var only = new ActivityConfig { Name = "Only", TitleTemplate = "x" };
-        var config = AuthenticatedConfig(only);
+        var added = new ActivityConfig { Name = "New", TitleTemplate = "x" };
+        var config = TestDoubles.LoggedInConfig(only);
         config.ActiveConfigId = only.Id;
 
         config.RemoveConfig(only);
-        config.AddConfigs([new ActivityConfig { Name = "New", TitleTemplate = "x" }]);
+        config.ActiveConfigId.Should().BeEmpty();
+        config.AddConfigs([added]);
 
-        ConfigValidator.Validate(config, out var errors).Should().BeTrue();
+        config.ActiveConfigId.Should().Be(added.Id);
     }
 
-    [Fact]
-    public void CoverArt_IsReportedInEveryMode()
+    [Theory]
+    [InlineData(SongSource.SpotifyAccount)]
+    [InlineData(SongSource.LocalSpotify)]
+    [InlineData(SongSource.LocalAnyPlayer)]
+    public void CoverArt_IsReportedInEveryMode(SongSource source)
     {
-        var config = AuthenticatedConfig(new ActivityConfig { Name = "Art", TitleTemplate = "{{ Activity.Album.Images[0].Url }}" });
+        var config = TestDoubles.LoggedInConfig(new ActivityConfig { Name = "Art", TitleTemplate = "{{ Activity.Album.Images[0].Url }}" });
+        config.SongSource = source;
 
         ConfigValidator.Validate(config, out var errors);
 
@@ -112,7 +108,7 @@ public class ConfigValidatorTests
     [Fact]
     public void BrokenTitleTemplate_IsReported()
     {
-        var config = AuthenticatedConfig(new ActivityConfig { Name = "Broken", TitleTemplate = "{{ if }}" });
+        var config = TestDoubles.LoggedInConfig(new ActivityConfig { Name = "Broken", TitleTemplate = "{{ if }}" });
 
         ConfigValidator.Validate(config, out var errors);
 
@@ -122,7 +118,7 @@ public class ConfigValidatorTests
     [Fact]
     public void ColourOutsideTheNormalizedRange_IsReported()
     {
-        var config = AuthenticatedConfig(new ActivityConfig { Name = "Loud", TitleTemplate = "x", Color = new System.Numerics.Vector3(2, 0, 0) });
+        var config = TestDoubles.LoggedInConfig(new ActivityConfig { Name = "Loud", TitleTemplate = "x", Color = new System.Numerics.Vector3(2, 0, 0) });
 
         ConfigValidator.Validate(config, out var errors);
 

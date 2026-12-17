@@ -6,19 +6,11 @@ namespace SpotifyHonorific.Tests;
 
 public class ChatNotifierTests
 {
-    private static IFramework MakeInlineFramework()
-    {
-        var framework = Substitute.For<IFramework>();
-        framework.RunOnFrameworkThread(Arg.Any<Action>())
-            .Returns(ci => { ci.Arg<Action>()(); return Task.CompletedTask; });
-        return framework;
-    }
-
     [Fact]
     public void Print_RunsOnFrameworkThread()
     {
         var chatGui = Substitute.For<IChatGui>();
-        var framework = MakeInlineFramework();
+        var framework = TestDoubles.InlineFramework();
         var notifier = new ChatNotifier(chatGui, framework);
 
         notifier.Print("hello");
@@ -31,7 +23,7 @@ public class ChatNotifierTests
     public void PrintError_RunsOnFrameworkThread()
     {
         var chatGui = Substitute.For<IChatGui>();
-        var framework = MakeInlineFramework();
+        var framework = TestDoubles.InlineFramework();
         var notifier = new ChatNotifier(chatGui, framework);
 
         notifier.PrintError("oops");

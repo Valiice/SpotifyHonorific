@@ -1,4 +1,5 @@
 using FluentAssertions;
+using NSubstitute;
 using SpotifyHonorific.Core;
 
 namespace SpotifyHonorific.Tests;
@@ -120,6 +121,40 @@ public class LocalMediaSourceTests
         var withLength = LocalMediaSource.ToTrack(Track());
 
         withLength.Id.Should().NotBe(withoutLength.Id);
+    }
+
+    [Fact]
+    public async Task TwoSpotifyPlayers_KeepReadingTheSameOne()
+    {
+        var reader = Substitute.For<IMediaReader>();
+        var source = new LocalMediaSource(reader);
+        IReadOnlyList<MediaSession> sessions = [new("Spotify.exe", Playing), new("spotifast.exe", Playing)];
+        reader.ReadAsync(default!, default!).ReturnsForAnyArgs(ci =>
+        {
+            var first = ci.Arg<Func<IReadOnlyList<MediaSession>, IEnumerable<int>>>()(sessions).First();
+            return Task.FromResult<MediaReadResult?>(new MediaReadResult(sessions, Track(appId: sessions[first].AppId, title: sessions[first].AppId)));
+        });
+
+        await source.GetCurrentlyPlayingTrackAsync(anyPlayer: false, musicOnly: false);
+        sessions = [sessions[1], sessions[0]];
+        var second = await source.GetCurrentlyPlayingTrackAsync(anyPlayer: false, musicOnly: false);
+
+        second!.Track!.Name.Should().Be("Spotify.exe");
+    }
+
+    [Fact]
+    public async Task UnreadablePlayers_AreAFailedPollButNoTrackIsAStop()
+    {
+        var reader = Substitute.For<IMediaReader>();
+        var source = new LocalMediaSource(reader);
+
+        reader.ReadAsync(default!, default!).ReturnsForAnyArgs(Task.FromResult<MediaReadResult?>(null));
+        (await source.GetCurrentlyPlayingTrackAsync(anyPlayer: false, musicOnly: false)).Should().BeNull();
+
+        reader.ReadAsync(default!, default!).ReturnsForAnyArgs(Task.FromResult<MediaReadResult?>(new MediaReadResult([], null)));
+        var stopped = await source.GetCurrentlyPlayingTrackAsync(anyPlayer: false, musicOnly: false);
+        stopped.Should().NotBeNull();
+        stopped!.Track.Should().BeNull();
     }
 
     private static MediaTrack Track(

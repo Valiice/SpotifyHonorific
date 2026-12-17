@@ -30,12 +30,14 @@ public sealed partial class LinuxMediaReader : IMediaReader
     private const string QuotedString = @"'(?:[^'\\]|\\.)*'|""(?:[^""\\]|\\.)*""";
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(8);
 
+    // The plugin touches alive on every read, so the helper scans once per plugin poll and idles when polls slow down.
     private const string HelperScript = """
         export LC_ALL=C.UTF-8
         unset LD_LIBRARY_PATH LD_PRELOAD
         dir="$1"
         names=
-        while [ -f "$dir/alive" ] && [ $(( $(date +%s) - $(stat -c %Y "$dir/alive" 2>/dev/null || echo 0) )) -lt 10 ]; do
+        fresh() { [ -f "$dir/alive" ] && [ $(( $(date +%s) - $(stat -c %Y "$dir/alive" 2>/dev/null || echo 0) )) -lt 10 ]; }
+        while fresh; do
           list=$(gdbus call --session --timeout 2 --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.ListNames) && names=$list
           players=$(echo "$names" | grep -o 'org\.mpris\.MediaPlayer2\.[A-Za-z0-9_.-]*')
           for name in $players; do
@@ -47,7 +49,7 @@ public sealed partial class LinuxMediaReader : IMediaReader
             [ -f "$dir/last.$name" ] && [ $(( now - $(stat -c %Y "$dir/last.$name" 2>/dev/null || echo 0) )) -lt 6 ] && echo "@@player $name" && cat "$dir/last.$name"
           done > "$dir/out.tmp" 2>/dev/null
           mv -f "$dir/out.tmp" "$dir/out"
-          sleep 1
+          while fresh && [ ! "$dir/alive" -nt "$dir/out" ]; do sleep 1; done
         done
         rm -rf "$dir"
         """;
@@ -108,8 +110,7 @@ public sealed partial class LinuxMediaReader : IMediaReader
         }
 
         File.SetLastWriteTimeUtc(alive, now.UtcDateTime);
-        if (writtenAt == null || now - writtenAt > StaleAfter) return null;
-        return Parse(File.ReadAllText(output), writtenAt.Value);
+        return writtenAt == null ? null : Parse(File.ReadAllText(output), writtenAt.Value);
     }
 
     private void StartHelper(DateTimeOffset now)
