@@ -116,10 +116,7 @@ public partial class Updater : IDisposable
         _renderingService = new TitleRenderingService(pluginLog, chatGui);
 
         var warmUpConfig = config.ActiveConfig()?.Clone();
-        if (warmUpConfig != null)
-        {
-            _ = Task.Run(() => TitleRenderingService.WarmUp(warmUpConfig, pluginLog, chatGui));
-        }
+        _ = Task.Run(() => FirstUseWarmUp.Run(warmUpConfig, pluginLog, chatGui));
 
         _clientState.Login += OnLogin;
         _clientState.Logout += OnLogout;

@@ -19,6 +19,8 @@ public class TitleRenderingService
     // Templates are shared between users, and Scriban's default 10 s regex timeout would freeze the game thread.
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(50);
     private static readonly TimeSpan RenderDeadline = TimeSpan.FromMilliseconds(250);
+    // One render per phase of the default template.
+    private static readonly double[] WarmUpSeconds = [0, 10, 20];
 
     private readonly IPluginLog _pluginLog;
     private readonly IChatGui _chatGui;
@@ -38,11 +40,13 @@ public class TitleRenderingService
         _chatGui = chatGui;
     }
 
-    public static void WarmUp(ActivityConfig activityConfig, IPluginLog pluginLog, IChatGui chatGui)
+    internal static void WarmUp(ActivityConfig activityConfig, IPluginLog pluginLog, IChatGui chatGui)
     {
-        try
+        var service = new TitleRenderingService(pluginLog, chatGui);
+        var template = Template.Parse(activityConfig.TitleTemplate);
+        foreach (var seconds in WarmUpSeconds)
         {
-            var service = new TitleRenderingService(pluginLog, chatGui);
+            // .NET compiles its property readers on the second read, so every pass imports a new track.
             var track = new FullTrack
             {
                 Name = "Warm up",
@@ -50,14 +54,9 @@ public class TitleRenderingService
                 Album = new SimpleAlbum { Name = "Warm up" },
                 DurationMs = 1,
             };
-            var template = service.GetTemplate(activityConfig.TitleTemplate, out _);
-            var title = template == null ? null : Render(template, CreateActivity(track, new UpdaterContext()), new UpdaterContext());
-            service.SerializeTitleData(title ?? string.Empty, activityConfig, isHonorificSupporter: false);
-            HonorificTitleReader.TryExtractCustomTitle("{\"Title\":\"Warm up\"}", out _);
-        }
-        catch (Exception e)
-        {
-            pluginLog.Debug(e, "Title warm-up failed");
+            var context = new UpdaterContext { SecsElapsed = seconds };
+            var title = service.RenderWithSharedContext(template, service.GetActivity(track, context), context);
+            service.SerializeTitleData(title, activityConfig, isHonorificSupporter: false);
         }
     }
 
