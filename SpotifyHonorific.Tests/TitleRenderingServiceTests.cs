@@ -302,6 +302,54 @@ public class TitleRenderingServiceTests
         stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3));
     }
 
+    private static readonly UpdaterContext SongStart = new() { SecsElapsed = 0 };
+    private static readonly UpdaterContext LaterInTheSong = new() { SecsElapsed = 10 };
+
+    private static string FailsAtSongStart(string failure) => "{{ if Context.SecsElapsed < 5 }}" + failure + "{{ end }}ok";
+
+    private static readonly string TimesOutAtSongStart = FailsAtSongStart("{{ \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!\" | regex.match \"^(a+)+$\" }}");
+
+    [Theory]
+    [InlineData("{{ \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!\" | regex.match \"^(a+)+$\" }}")]
+    [InlineData("{{ for i in 1..1000 }}{{ \"aaaaaaaaaaaaaaaaa!\" | regex.match \"^(a+)+$\" }}{{ end }}")]
+    [InlineData("{{ 7 << 1000000 }}")]
+    public void SlowFailure_IsNotRenderedAgainForTheSameSong(string failure)
+    {
+        var template = FailsAtSongStart(failure);
+
+        Render(template, MakeTrack(), SongStart).Should().BeNull();
+
+        Render(template, MakeTrack(), LaterInTheSong).Should().BeNull();
+    }
+
+    [Fact]
+    public void SlowFailure_EndsWithTheNextSong()
+    {
+        var nextSong = MakeTrack();
+        nextSong.Id = "track2";
+        Render(TimesOutAtSongStart, MakeTrack(), SongStart).Should().BeNull();
+
+        Render(TimesOutAtSongStart, nextSong, LaterInTheSong).Should().Be("ok");
+        Render(TimesOutAtSongStart, MakeTrack(), LaterInTheSong).Should().Be("ok");
+    }
+
+    [Fact]
+    public void SlowFailure_EndsWithATemplateEdit()
+    {
+        Render(TimesOutAtSongStart, MakeTrack(), SongStart).Should().BeNull();
+
+        Render("{{ Activity.Name }}", MakeTrack(), SongStart).Should().Be("Song");
+        Render(TimesOutAtSongStart, MakeTrack(), LaterInTheSong).Should().Be("ok");
+    }
+
+    [Theory]
+    [InlineData(100, false)]
+    [InlineData(250, true)]
+    public void OrdinaryTemplateError_IsSlowOnlyPastTheRenderDeadline(int elapsedMs, bool expected)
+    {
+        TitleRenderingService.IsSlowFailure(new InvalidOperationException(), TimeSpan.FromMilliseconds(elapsedMs)).Should().Be(expected);
+    }
+
     [Fact]
     public void Truncation_NeverSplitsAnEmoji()
     {

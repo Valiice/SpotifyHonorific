@@ -332,6 +332,24 @@ public class UpdaterTitleFlowTests
     }
 
     [Fact]
+    public void SlowTemplate_StaysOffThroughConfigSavesUntilTheNextSong()
+    {
+        using var updater = MakeUpdater(
+            "{{ if Activity.ProgressMs < 60000 }}{{ \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!\" | regex.match \"^(a+)+$\" }}{{ end }}{{ Activity.Name }}");
+        SendPlayingTitle(updater, DateTime.UtcNow);
+
+        _config.Save();
+        updater.CheckConfigRevision();
+        updater.ProcessPollResult(Playing() with { ProgressMs = 100_000 }, DateTime.UtcNow);
+        updater.ProcessTitleUpdate(Updater.TEXT_RENDER_INTERVAL_SECONDS);
+        _setTitle.DidNotReceive().InvokeAction(Arg.Any<int>(), Arg.Any<string>());
+
+        updater.ProcessPollResult(new(new FullTrack { Id = "track2", Name = "Next", DurationMs = 200_000 }, 100_000), DateTime.UtcNow);
+        updater.ProcessTitleUpdate(Updater.TEXT_RENDER_INTERVAL_SECONDS);
+        _setTitle.Received(1).InvokeAction(0, Arg.Is<string>(json => json.Contains("\"Title\":\"Next\"")));
+    }
+
+    [Fact]
     public void TemplateThatFailsAtRuntime_ReportsOnce()
     {
         using var updater = MakeUpdater("{{ Activity.Name | string.truncate }}");

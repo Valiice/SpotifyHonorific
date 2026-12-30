@@ -8,6 +8,8 @@ using SpotifyHonorific.Activities;
 using SpotifyHonorific.Updaters;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace SpotifyHonorific.Core;
@@ -29,6 +31,7 @@ public class TitleRenderingService
     private ScriptObject? _activity;
     private string? _templateSource;
     private Template? _template;
+    private (string TrackKey, string Template)? _slowFailure;
     private readonly ScriptObject _globals = new();
     private TemplateContext? _templateContext;
 
@@ -63,6 +66,10 @@ public class TitleRenderingService
 
     public string? RenderTitle(ActivityConfig activityConfig, FullTrack track, UpdaterContext context)
     {
+        var request = (Updater.TrackKey(track), activityConfig.TitleTemplate);
+        if (request == _slowFailure) return null;
+        _slowFailure = null;
+
         var template = GetTemplate(activityConfig.TitleTemplate, out var errorMessage);
         if (template == null)
         {
@@ -71,12 +78,14 @@ public class TitleRenderingService
         }
 
         string title;
+        var startedAt = Stopwatch.GetTimestamp();
         try
         {
             title = RenderWithSharedContext(template, GetActivity(track, context), context);
         }
         catch (ScriptRuntimeException e)
         {
+            if (IsSlowFailure(e, Stopwatch.GetElapsedTime(startedAt))) _slowFailure = request;
             ReportTemplateErrorOnce($"Template error: {e.Message}");
             return null;
         }
@@ -90,6 +99,9 @@ public class TitleRenderingService
 
         return title;
     }
+
+    internal static bool IsSlowFailure(Exception error, TimeSpan elapsed)
+        => elapsed >= RenderDeadline || error is ScriptAbortException || error.InnerException is RegexMatchTimeoutException;
 
     private Template? GetTemplate(string source, out string? errorMessage)
     {

@@ -7,6 +7,7 @@ using SpotifyHonorific.Core;
 using SpotifyHonorific.Updaters;
 using SpotifyHonorific.Utils;
 using System;
+using System.Diagnostics;
 using System.Numerics;
 
 namespace SpotifyHonorific.Windows;
@@ -54,6 +55,7 @@ internal sealed class TemplatePreview
     private string _titleSource = string.Empty;
     private Template? _titleTemplate;
     private double _renderedAt;
+    private bool _failedSlowly;
 
     private string? _error;
     private string _title = string.Empty;
@@ -68,7 +70,7 @@ internal sealed class TemplatePreview
         ImGui.Spacing();
         using var indent = ImRaii.PushIndent(Indent);
 
-        Refresh(config, playbackState, usesLocalMedia);
+        Refresh(config, playbackState, usesLocalMedia, ImGui.GetTime());
 
         if (_error != null)
         {
@@ -101,11 +103,12 @@ internal sealed class TemplatePreview
         }
     }
 
-    private void Refresh(ActivityConfig config, PlaybackState playbackState, bool usesLocalMedia)
+    internal void Refresh(ActivityConfig config, PlaybackState playbackState, bool usesLocalMedia, double now)
     {
         var isMock = playbackState.CurrentTrack == null;
         var track = playbackState.CurrentTrack ?? (usesLocalMedia ? LocalMockTrack : SpotifyMockTrack);
-        var now = ImGui.GetTime();
+        if (_failedSlowly && config.TitleTemplate == _titleSource && Updater.TrackKey(track) == Updater.TrackKey(_track!)) return;
+
         var inputsUnchanged = ReferenceEquals(track, _track)
             && config.TitleTemplate == _titleSource;
         var progressMoves = !isMock && playbackState.TrackStartedAt != null && TemplateHelper.UsesProgress(config.TitleTemplate);
@@ -120,13 +123,16 @@ internal sealed class TemplatePreview
         _titleSource = config.TitleTemplate;
         _renderedAt = now;
         _isMock = isMock;
+        _failedSlowly = false;
 
+        var startedAt = Stopwatch.GetTimestamp();
         try
         {
             Render(track, playbackState);
         }
         catch (Exception ex)
         {
+            _failedSlowly = TitleRenderingService.IsSlowFailure(ex, Stopwatch.GetElapsedTime(startedAt));
             _error = $"Preview Error: {ex.Message}";
         }
     }
