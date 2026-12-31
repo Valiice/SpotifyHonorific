@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.22.2 (2026-12-31)
+Smoother, with fewer freezes.
+- Fixed: A very slow template no longer freezes the game twice a second. It is tried once per song, then left alone until the song or the template changes.
+- Improved: The settings window opens without a stutter the first time.
+- Improved: The small stutter when nearby players' titles are first read is mostly gone.
+
 ## 1.22.1 (2026-12-17)
 Your title follows every song again.
 - Fixed: If your title only shows the song, like the "Spotify Simple" profile, it now changes when the next song starts. Before, it could stay on the first song until you switched modes or changed zones. This happened in every mode, not only in Offline mode.
